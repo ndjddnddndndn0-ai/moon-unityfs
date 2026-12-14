@@ -106,6 +106,12 @@ The parser never panics on malformed input: out-of-bounds reads raise
   size vs. actual size, block-table sizes, compression method
 - Header alignment rules (format v7+ / engine 2019.4.15+ align the
   block table to 16 bytes) and end-placed block tables (flag `0x80`)
+- Block-table placement from header flags, never guessed: `0x40`
+  combined info directly after the header, `0x80` block table at
+  the end of file, `0x200` data stream aligned to 16 bytes. The
+  data-stream start is computed from the actual block-table size,
+  not a constant — in real batches it lands anywhere from 129
+  (unaligned) to 816 depending on block count
 - Block table decompression: uncompressed and LZ4/LZ4HC (pure
   MoonBit LZ4 decoder included); LZMA is reported, not decoded
 - Block sanity: counts, sizes, per-block compression, total data fit
