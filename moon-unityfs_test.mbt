@@ -1,0 +1,414 @@
+///|
+/// Synthetic-bundle fixture builder shared by the tests. Everything
+/// is generated in code: no game assets are needed to verify the
+/// parser, diagnostics or repair paths.
+fn w_u32(arr : Array[Byte], v : Int32) -> Unit {
+  arr.push(((v >> 24) & 0xFF).to_byte())
+  arr.push(((v >> 16) & 0xFF).to_byte())
+  arr.push(((v >> 8) & 0xFF).to_byte())
+  arr.push((v & 0xFF).to_byte())
+}
+
+///|
+fn w_u16(arr : Array[Byte], v : Int32) -> Unit {
+  arr.push(((v >> 8) & 0xFF).to_byte())
+  arr.push((v & 0xFF).to_byte())
+}
+
+///|
+fn w_i64(arr : Array[Byte], v : Int64) -> Unit {
+  for i in 0..<8 {
+    arr.push(((v >> (56 - i * 8)) & 0xFFL).to_int().to_byte())
+  }
+}
+
+///|
+fn w_cstring(arr : Array[Byte], s : String) -> Unit {
+  for ch in s {
+    arr.push(ch.to_int().to_byte())
+  }
+  arr.push(0)
+}
+
+///|
+fn w_bytes(arr : Array[Byte], data : Bytes) -> Unit {
+  for b in data {
+    arr.push(b)
+  }
+}
+
+///|
+/// Build the decompressed block table for the standard fixture:
+/// one uncompressed block holding two nodes.
+fn build_blocks_info(node_size_override~ : Int64 = -1L) -> Bytes {
+  let arr : Array[Byte] = []
+  for _ in 0..<16 {
+    arr.push(0)
+  }
+  w_u32(arr, 1) // block count
+  w_u32(arr, 22) // block uncompressed size
+  w_u32(arr, 22) // block compressed size
+  w_u16(arr, 0) // block flags: none
+  w_u32(arr, 2) // node count
+  w_i64(arr, 0)
+  w_i64(arr, if node_size_override >= 0 { node_size_override } else { 14L })
+  w_u32(arr, 4) // serialized
+  w_cstring(arr, "CAB-0123456789abcdef0123456789abcdef")
+  w_i64(arr, 14)
+  w_i64(arr, 8)
+  w_u32(arr, 0)
+  w_cstring(arr, "CAB-0123456789abcdef0123456789abcdef.resS")
+  Bytes::from_array(arr)
+}
+
+///|
+/// Encode bytes as a single literals-only LZ4 sequence.
+fn lz4_literals(data : Bytes) -> Bytes {
+  let arr : Array[Byte] = []
+  let len = data.length()
+  if len < 15 {
+    arr.push((len << 4).to_byte())
+  } else {
+    arr.push(0xF0)
+    let mut rest = len - 15
+    while rest >= 255 {
+      arr.push(255)
+      rest -= 255
+    }
+    arr.push(rest.to_byte())
+  }
+  w_bytes(arr, data)
+  Bytes::from_array(arr)
+}
+
+///|
+/// Build a complete healthy bundle. With `lz4_info`, the block table
+/// is stored LZ4-compressed (literals-only encoding).
+fn build_bundle(
+  lz4_info~ : Bool = false,
+  node_size_override~ : Int64 = -1L,
+) -> Bytes {
+  let info = build_blocks_info(node_size_override~)
+  let stored_info = if lz4_info { lz4_literals(info) } else { info }
+  let data_stream : Bytes = b"HELLO-CAB-DATARESSDATA"
+  let header : Array[Byte] = []
+  w_cstring(header, "UnityFS")
+  w_u32(header, 6)
+  w_cstring(header, "5.x.x")
+  w_cstring(header, "2019.4.9f1")
+  let total = header.length() +
+    8 +
+    4 +
+    4 +
+    4 +
+    stored_info.length() +
+    data_stream.length()
+  w_i64(header, total.to_int64())
+  w_u32(header, stored_info.length())
+  w_u32(header, info.length())
+  w_u32(header, if lz4_info { 0x42 } else { 0x40 })
+  w_bytes(header, stored_info)
+  w_bytes(header, data_stream)
+  Bytes::from_array(header)
+}
+
+///|
+test "healthy bundle diagnoses ok" {
+  let report = @moon-unityfs.diagnose(build_bundle())
+  assert_eq(report.verdict, "ok")
+  assert_eq(report.signature_offset, 0)
+  assert_true(!report.has_errors())
+  match report.header {
+    Some(h) => {
+      assert_eq(h.format_version, 6)
+      assert_eq(h.unity_version, "2019.4.9f1")
+    }
+    None => assert_true(false)
+  }
+  match report.blocks_info {
+    Some(info) => {
+      assert_eq(info.blocks.length(), 1)
+      assert_eq(info.nodes.length(), 2)
+      assert_true(info.nodes[0].is_serialized())
+      assert_eq(info.total_uncompressed_size(), 22L)
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+test "lz4-compressed block table diagnoses ok" {
+  let report = @moon-unityfs.diagnose(build_bundle(lz4_info=true))
+  assert_eq(report.verdict, "ok")
+  match report.header {
+    Some(h) => assert_eq(h.blocks_info_compression().label(), "lz4")
+    None => assert_true(false)
+  }
+}
+
+///|
+test "fake-header prefix is repairable" {
+  let healthy = build_bundle()
+  let arr : Array[Byte] = []
+  w_bytes(arr, b"JUNKJUNK")
+  w_bytes(arr, healthy)
+  let damaged = Bytes::from_array(arr)
+  let report = @moon-unityfs.diagnose(damaged)
+  assert_eq(report.verdict, "repairable-fake-header")
+  assert_eq(report.signature_offset, 8)
+  match @moon-unityfs.repair(damaged) {
+    Ok(result) => {
+      assert_eq(result.verdict, "ok")
+      assert_eq(result.data, healthy)
+    }
+    Err(_) => assert_true(false)
+  }
+}
+
+///|
+test "stale declared size is patched by repair" {
+  let healthy = build_bundle()
+  let arr : Array[Byte] = []
+  w_bytes(arr, healthy)
+  // Size field sits after signature(8) + version(4) + "5.x.x\0"(6)
+  // + "2019.4.9f1\0"(11) = offset 29. Inflate it by 100.
+  let size_offset = 29
+  let mut size : Int64 = 0
+  for i in 0..<8 {
+    size = (size << 8) | arr[size_offset + i].to_int().to_int64()
+  }
+  let patched = size + 100L
+  for i in 0..<8 {
+    arr[size_offset + i] = ((patched >> (56 - i * 8)) & 0xFFL)
+      .to_int()
+      .to_byte()
+  }
+  let damaged = Bytes::from_array(arr)
+  let report = @moon-unityfs.diagnose(damaged)
+  assert_eq(report.verdict, "damaged")
+  match @moon-unityfs.repair(damaged) {
+    Ok(result) => {
+      assert_eq(result.verdict, "ok")
+      assert_eq(result.data, healthy)
+    }
+    Err(_) => assert_true(false)
+  }
+}
+
+///|
+test "truncated bundle is damaged" {
+  let healthy = build_bundle()
+  let cut = healthy[:healthy.length() - 5].to_owned()
+  let report = @moon-unityfs.diagnose(cut)
+  assert_eq(report.verdict, "damaged")
+  assert_true(report.has_errors())
+}
+
+///|
+test "node out of range is an error" {
+  let report = @moon-unityfs.diagnose(build_bundle(node_size_override=999L))
+  assert_eq(report.verdict, "damaged")
+  let mut found = false
+  for f in report.findings {
+    if f.code == "NODE_OUT_OF_RANGE" {
+      found = true
+    }
+  }
+  assert_true(found)
+}
+
+///|
+test "non-unityfs input" {
+  let report = @moon-unityfs.diagnose(b"hello world, not a bundle")
+  assert_eq(report.verdict, "not-unityfs")
+  assert_eq(report.signature_offset, -1)
+}
+
+///|
+test "lz4 match-copy vector" {
+  // Token 0x40: 4 literals "ABCD", offset 4, match length 4 -> ABCDABCD.
+  let src : Bytes = b"\x40ABCD\x04\x00\x00"
+  match @moon-unityfs.lz4_decompress(src[:], 8) {
+    Ok(out) => assert_eq(out, b"ABCDABCD")
+    Err(_) => assert_true(false)
+  }
+}
+
+///|
+test "lz4 rejects bad offset" {
+  let src : Bytes = b"\x40ABCD\x09\x00\x00"
+  match @moon-unityfs.lz4_decompress(src[:], 8) {
+    Ok(_) => assert_true(false)
+    Err(_) => ()
+  }
+}
+
+///|
+test "json report carries verdict and nodes" {
+  let json = @moon-unityfs.diagnose(build_bundle()).to_json()
+  assert_true(json.contains("\"verdict\": \"ok\""))
+  assert_true(json.contains("CAB-0123456789abcdef0123456789abcdef"))
+}
+
+///|
+/// Build a bundle whose block table sits at the end of the file
+/// (flag 0x80): header, data blocks, then the block table.
+fn build_bundle_at_end() -> Bytes {
+  let info = build_blocks_info()
+  let data_stream : Bytes = b"HELLO-CAB-DATARESSDATA"
+  let header : Array[Byte] = []
+  w_cstring(header, "UnityFS")
+  w_u32(header, 6)
+  w_cstring(header, "5.x.x")
+  w_cstring(header, "2019.4.9f1")
+  let total = header.length() +
+    8 +
+    4 +
+    4 +
+    4 +
+    data_stream.length() +
+    info.length()
+  w_i64(header, total.to_int64())
+  w_u32(header, info.length())
+  w_u32(header, info.length())
+  w_u32(header, 0xC0)
+  w_bytes(header, data_stream)
+  w_bytes(header, info)
+  Bytes::from_array(header)
+}
+
+///|
+/// Build a format-version-7 bundle: the block table starts at the
+/// next 16-byte boundary after the header.
+fn build_bundle_v7() -> Bytes {
+  let info = build_blocks_info()
+  let data_stream : Bytes = b"HELLO-CAB-DATARESSDATA"
+  let header : Array[Byte] = []
+  w_cstring(header, "UnityFS")
+  w_u32(header, 7)
+  w_cstring(header, "5.x.x")
+  w_cstring(header, "2021.3.20f1")
+  let header_end = header.length() + 8 + 4 + 4 + 4
+  let aligned = (header_end + 15) / 16 * 16
+  let total = aligned + info.length() + data_stream.length()
+  w_i64(header, total.to_int64())
+  w_u32(header, info.length())
+  w_u32(header, info.length())
+  w_u32(header, 0x40)
+  for _ in header_end..<aligned {
+    header.push(0)
+  }
+  w_bytes(header, info)
+  w_bytes(header, data_stream)
+  Bytes::from_array(header)
+}
+
+///|
+test "block table at end of file" {
+  let report = @moon-unityfs.diagnose(build_bundle_at_end())
+  assert_eq(report.verdict, "ok")
+  match report.header {
+    Some(h) => assert_true(h.blocks_info_at_end())
+    None => assert_true(false)
+  }
+}
+
+///|
+test "format v7 aligned header" {
+  let report = @moon-unityfs.diagnose(build_bundle_v7())
+  assert_eq(report.verdict, "ok")
+  match report.header {
+    Some(h) => {
+      assert_eq(h.format_version, 7)
+      assert_eq(h.blocks_info_offset % 16, 0)
+    }
+    None => assert_true(false)
+  }
+}
+
+///|
+/// Build a bundle whose single data block is LZ4-compressed.
+fn build_bundle_lz4_block() -> Bytes {
+  let stream : Bytes = b"HELLO-CAB-DATARESSDATA"
+  let stored_block = lz4_literals(stream)
+  let info_arr : Array[Byte] = []
+  for _ in 0..<16 {
+    info_arr.push(0)
+  }
+  w_u32(info_arr, 1)
+  w_u32(info_arr, stream.length())
+  w_u32(info_arr, stored_block.length())
+  w_u16(info_arr, 2) // block flags: lz4
+  w_u32(info_arr, 2)
+  w_i64(info_arr, 0)
+  w_i64(info_arr, 14)
+  w_u32(info_arr, 4)
+  w_cstring(info_arr, "CAB-0123456789abcdef0123456789abcdef")
+  w_i64(info_arr, 14)
+  w_i64(info_arr, 8)
+  w_u32(info_arr, 0)
+  w_cstring(info_arr, "CAB-0123456789abcdef0123456789abcdef.resS")
+  let info = Bytes::from_array(info_arr)
+  let header : Array[Byte] = []
+  w_cstring(header, "UnityFS")
+  w_u32(header, 6)
+  w_cstring(header, "5.x.x")
+  w_cstring(header, "2019.4.9f1")
+  let total = header.length() +
+    8 +
+    4 +
+    4 +
+    4 +
+    info.length() +
+    stored_block.length()
+  w_i64(header, total.to_int64())
+  w_u32(header, info.length())
+  w_u32(header, info.length())
+  w_u32(header, 0x40)
+  w_bytes(header, info)
+  w_bytes(header, stored_block)
+  Bytes::from_array(header)
+}
+
+///|
+test "extract node payloads" {
+  match @moon-unityfs.extract_nodes(build_bundle()) {
+    Ok(nodes) => {
+      assert_eq(nodes.length(), 2)
+      assert_eq(nodes[0].data, b"HELLO-CAB-DATA")
+      assert_eq(nodes[1].data, b"RESSDATA")
+      assert_true(nodes[0].serialized)
+    }
+    Err(_) => assert_true(false)
+  }
+}
+
+///|
+test "extract from lz4 data block" {
+  let bundle = build_bundle_lz4_block()
+  assert_eq(@moon-unityfs.diagnose(bundle).verdict, "ok")
+  match @moon-unityfs.extract_nodes(bundle) {
+    Ok(nodes) => assert_eq(nodes[0].data, b"HELLO-CAB-DATA")
+    Err(_) => assert_true(false)
+  }
+}
+
+///|
+test "extract refuses damaged bundles" {
+  let healthy = build_bundle()
+  let cut = healthy[:healthy.length() - 5].to_owned()
+  match @moon-unityfs.extract_nodes(cut) {
+    Ok(_) => assert_true(false)
+    Err(_) => ()
+  }
+}
+
+///|
+test "node path safety" {
+  assert_true(@moon-unityfs.is_safe_node_path("CAB-abc"))
+  assert_true(@moon-unityfs.is_safe_node_path("sub/dir/file.bin"))
+  assert_true(!@moon-unityfs.is_safe_node_path("../escape"))
+  assert_true(!@moon-unityfs.is_safe_node_path("/abs/path"))
+  assert_true(!@moon-unityfs.is_safe_node_path("a/../b"))
+  assert_true(!@moon-unityfs.is_safe_node_path(""))
+}

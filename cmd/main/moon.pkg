@@ -1,0 +1,7 @@
+import {
+  "ndjddnddndndn0-ai/moon-unityfs" @unityfs,
+  "moonbitlang/x/fs",
+  "moonbitlang/core/env",
+}
+
+pkgtype(kind: "executable")

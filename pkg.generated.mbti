@@ -1,0 +1,170 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "dev/moon-unityfs"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const FLAG_BLOCKS_AND_DIRECTORY_COMBINED : UInt32 = 0x40
+
+pub const FLAG_BLOCKS_INFO_AT_END : UInt32 = 0x80
+
+pub const FLAG_BLOCK_INFO_PADDING : UInt32 = 0x200
+
+pub const FLAG_OLD_WEB_PLUGIN : UInt32 = 0x100
+
+pub const MAX_BLOCKS : Int32 = 1_000_000
+
+pub const MAX_BLOCKS_INFO_SIZE : Int64 = 67_108_864
+
+pub const MAX_BLOCK_SIZE : Int64 = 67_108_864
+
+pub const MAX_NODES : Int32 = 1_000_000
+
+pub const NODE_FLAG_SERIALIZED : UInt32 = 0x04
+
+pub const SIGNATURE_SEARCH_LIMIT : Int32 = 1_048_576
+
+pub fn diagnose(Bytes) -> Report
+
+pub fn extract_nodes(Bytes) -> Result[Array[ExtractedNode], String]
+
+pub fn find_bytes(BytesView, BytesView, Int32, Int32) -> Int32
+
+pub fn is_safe_node_path(String) -> Bool
+
+pub fn lz4_decompress(BytesView, Int32) -> Result[Bytes, String]
+
+pub fn parse_blocks_info(BytesView) -> BlocksInfo raise ParseError
+
+pub fn parse_header(BytesView, Int32, Int32) -> Header raise ParseError
+
+pub fn repair(Bytes) -> Result[RepairResult, String]
+
+// Errors
+pub(all) suberror ParseError {
+  Truncated(String)
+  BadSignature
+  StringTooLong(String)
+  Implausible(String)
+}
+pub fn ParseError::message(Self) -> String
+
+// Types and methods
+#derive(@debug.Debug)
+pub struct Block {
+  uncompressed_size : Int64
+  compressed_size : Int64
+  flags : Int32
+}
+pub fn Block::compression(Self) -> Compression
+
+#derive(@debug.Debug)
+pub struct BlocksInfo {
+  hash : Bytes
+  blocks : Array[Block]
+  nodes : Array[Node]
+}
+pub fn BlocksInfo::total_compressed_size(Self) -> Int64
+pub fn BlocksInfo::total_uncompressed_size(Self) -> Int64
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Compression {
+  None
+  Lzma
+  Lz4
+  Lz4hc
+  Lzham
+  Unknown(UInt32)
+}
+pub fn Compression::from_bits(UInt32) -> Self
+pub fn Compression::label(Self) -> String
+
+#derive(@debug.Debug)
+pub struct ExtractedNode {
+  path : String
+  data : Bytes
+  serialized : Bool
+}
+
+#derive(@debug.Debug)
+pub struct Finding {
+  severity : Severity
+  code : String
+  message : String
+}
+
+#derive(@debug.Debug)
+pub struct Header {
+  format_version : Int32
+  player_version : String
+  unity_version : String
+  size : Int64
+  blocks_info_compressed_size : Int64
+  blocks_info_uncompressed_size : Int64
+  flags : UInt32
+  size_field_offset : Int32
+  header_end : Int32
+  blocks_info_offset : Int32
+}
+pub fn Header::blocks_info_at_end(Self) -> Bool
+pub fn Header::blocks_info_compression(Self) -> Compression
+
+#derive(@debug.Debug)
+pub struct Node {
+  offset : Int64
+  size : Int64
+  flags : UInt32
+  path : String
+}
+pub fn Node::is_serialized(Self) -> Bool
+
+pub struct Reader {
+  data : BytesView
+  mut pos : Int32
+}
+pub fn Reader::new(BytesView, offset? : Int32) -> Self
+pub fn Reader::position(Self) -> Int32
+pub fn Reader::read_bytes(Self, Int32, String) -> BytesView raise ParseError
+pub fn Reader::read_cstring(Self, String, limit? : Int32) -> String raise ParseError
+pub fn Reader::read_i32_be(Self, String) -> Int32 raise ParseError
+pub fn Reader::read_i64_be(Self, String) -> Int64 raise ParseError
+pub fn Reader::read_u16_be(Self, String) -> Int32 raise ParseError
+pub fn Reader::read_u32_be(Self, String) -> UInt32 raise ParseError
+pub fn Reader::read_u8(Self, String) -> Int32 raise ParseError
+pub fn Reader::remaining(Self) -> Int32
+pub fn Reader::seek(Self, Int32) -> Unit
+
+#derive(@debug.Debug)
+pub struct RepairResult {
+  data : Bytes
+  actions : Array[String]
+  verdict : String
+}
+
+#derive(@debug.Debug)
+pub struct Report {
+  file_size : Int32
+  signature_offset : Int32
+  header : Header?
+  blocks_info : BlocksInfo?
+  findings : Array[Finding]
+  verdict : String
+}
+pub fn Report::has_errors(Self) -> Bool
+pub fn Report::to_json(Self) -> String
+pub fn Report::to_text(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Severity {
+  Pass
+  Info
+  Warn
+  Error
+}
+pub fn Severity::label(Self) -> String
+
+// Type aliases
+
+// Traits
