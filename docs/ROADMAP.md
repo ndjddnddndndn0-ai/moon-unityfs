@@ -17,6 +17,28 @@
 
 ## Next
 
+Field experience (see `docs/field-notes.md`) reorders the queue:
+the container layer almost always parses; failures happen after the
+header, and existing tools report a verdict without evidence. So the
+next commands are about explaining failure at scale, before more
+format coverage:
+
+- `probe <file> [--json]`: one-file health report — signature
+  offset and candidate headers, header fields, block-table
+  placement (`head`/`tail`), data-stream start, block/node counts,
+  block-sum and node-boundary assertions, first-block status
+- `scan <dir> [--jsonl]`: batch header + block-table survey without
+  touching asset data; target 10,000 bundles in under 10 seconds,
+  output a version/compression/placement histogram
+- `doctor <file>`: per-block decompression health, reporting which
+  blocks fail and the pattern (first-only = header/first-block
+  encryption, last-only = truncation, all = whole-file encryption
+  or wrong compression, scattered = per-block flags or bad blocks)
+- Stable error codes (`E_MAGIC`, `E_FILESIZE_MISMATCH`,
+  `E_FLAGS_INVALID`, `E_BLOCK_SUM`, `E_NODE_OOB`, `E_TRUNCATED`,
+  `E_ENCRYPTED_HEADER`, `E_ENCRYPTED_BLOCK`, …) so batch tooling
+  can branch on causes instead of message text
+
 - Wasm web demo: drop a bundle in the browser, get the report
   (the library is target-independent; only file I/O differs)
 - Publish to mooncakes with CI (moon test on wasm-gc and native)
