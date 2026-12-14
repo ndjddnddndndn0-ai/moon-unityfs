@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `probe` command: every `UnityFS` candidate in the first 4 KiB
+  scored as a potential real header (size consistency, legal
+  compression bits, parsable block table), health sheet with
+  block-table placement, data start, block-sum assertion and
+  first-block status, text and JSON
+
 - Documentation: field notes from large-scale bundle surveys
   (`docs/field-notes.md`), example reproduction guide
   (`docs/examples-repro.md`), test-case mapping

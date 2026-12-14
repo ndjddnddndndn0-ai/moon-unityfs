@@ -1,5 +1,5 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "dev/moon-unityfs"
+package "ndjddnddndndn0-ai/moon-unityfs"
 
 import {
   "moonbitlang/core/debug",
@@ -24,6 +24,8 @@ pub const MAX_NODES : Int32 = 1_000_000
 
 pub const NODE_FLAG_SERIALIZED : UInt32 = 0x04
 
+pub const PROBE_WINDOW : Int32 = 4096
+
 pub const SIGNATURE_SEARCH_LIMIT : Int32 = 1_048_576
 
 pub fn diagnose(Bytes) -> Report
@@ -39,6 +41,8 @@ pub fn lz4_decompress(BytesView, Int32) -> Result[Bytes, String]
 pub fn parse_blocks_info(BytesView) -> BlocksInfo raise ParseError
 
 pub fn parse_header(BytesView, Int32, Int32) -> Header raise ParseError
+
+pub fn probe(Bytes) -> ProbeReport
 
 pub fn repair(Bytes) -> Result[RepairResult, String]
 
@@ -68,6 +72,16 @@ pub struct BlocksInfo {
 }
 pub fn BlocksInfo::total_compressed_size(Self) -> Int64
 pub fn BlocksInfo::total_uncompressed_size(Self) -> Int64
+
+#derive(@debug.Debug)
+pub struct CandidateHeader {
+  offset : Int32
+  score : Int32
+  header_parsed : Bool
+  size_matches : Bool
+  flags_legal : Bool
+  blocks_info_parsable : Bool
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Compression {
@@ -119,6 +133,23 @@ pub struct Node {
   path : String
 }
 pub fn Node::is_serialized(Self) -> Bool
+
+#derive(@debug.Debug)
+pub struct ProbeReport {
+  file_size : Int32
+  candidates : Array[CandidateHeader]
+  chosen_offset : Int32
+  block_info : String
+  compression : String
+  data_start : Int32
+  block_count : Int32
+  node_count : Int32
+  block_sum_ok : Bool
+  first_block : String
+  verdict : String
+}
+pub fn ProbeReport::to_json(Self) -> String
+pub fn ProbeReport::to_text(Self) -> String
 
 pub struct Reader {
   data : BytesView

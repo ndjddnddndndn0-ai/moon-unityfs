@@ -8,6 +8,9 @@ fn usage() -> Unit {
   println("")
   println("usage:")
   println("  moon-unityfs inspect <file> [--json]   full diagnostic report")
+  println(
+    "  moon-unityfs probe <file> [--json]     candidate headers + health sheet",
+  )
   println("  moon-unityfs verify <file>             verdict only, for scripts")
   println(
     "  moon-unityfs repair <in> <out>         strip fake header / fix size",
@@ -46,6 +49,18 @@ fn main {
         println(report.to_text())
       }
       if report.has_errors() {
+        @env.exit(1)
+      }
+    }
+    "probe" => {
+      let data = read_or_exit(args[2])
+      let result = @unityfs.probe(data)
+      if args.contains("--json") {
+        println(result.to_json())
+      } else {
+        println(result.to_text())
+      }
+      if result.verdict == "damaged" || result.verdict == "not-unityfs" {
         @env.exit(1)
       }
     }

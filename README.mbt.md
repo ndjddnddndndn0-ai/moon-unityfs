@@ -49,6 +49,8 @@ Machine-readable output and script-friendly verdicts:
 
 ```sh
 moon-unityfs inspect game.bundle --json
+moon-unityfs probe game.bundle          # candidate headers + health sheet
+moon-unityfs probe game.bundle --json
 moon-unityfs verify game.bundle        # prints only the verdict
 ```
 
