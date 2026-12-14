@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `doctor` command: per-block decompression health (ok / failed /
+  unsupported, block flags overriding global, zero inheriting)
+  with failure-pattern classification — first-only, last-only,
+  all, scattered, none — text and JSON
+
 - `scan` command: recursive directory survey at header +
   block-table level (no asset data), one line per file (text or
   JSONL) plus verdict/compression/placement histogram

@@ -133,6 +133,23 @@ fn first_block_status(
   } else {
     block.compression()
   }
+  // Same zero-flags rule as doctor: header bits describe the
+  // block table, so plain bytes under an LZ4 header are healthy.
+  if (block.flags & 0x3F) == 0 &&
+    comp_method != None &&
+    comp_size >= block.uncompressed_size.to_int() {
+    let inherited_ok = match comp_method {
+      Lz4 | Lz4hc =>
+        match lz4_decompress(raw, block.uncompressed_size.to_int()) {
+          Ok(_) => true
+          Err(_) => false
+        }
+      _ => false
+    }
+    if !inherited_ok {
+      return "ok"
+    }
+  }
   match comp_method {
     None =>
       if comp_size >= block.uncompressed_size.to_int() {

@@ -19,6 +19,7 @@ fn usage() -> Unit {
     "  moon-unityfs extract <file> <outdir>   write node payloads to a directory",
   )
   println("  moon-unityfs scan <dir> [--jsonl]      batch survey + histogram")
+  println("  moon-unityfs doctor <file> [--json]    per-block health + pattern")
 }
 
 ///|
@@ -135,6 +136,18 @@ fn main {
         println(result.to_text())
       }
       if result.verdict == "damaged" || result.verdict == "not-unityfs" {
+        @env.exit(1)
+      }
+    }
+    "doctor" => {
+      let data = read_or_exit(args[2])
+      let result = @unityfs.doctor(data)
+      if args.contains("--json") {
+        println(result.to_json())
+      } else {
+        println(result.to_text())
+      }
+      if result.failed_count > 0 || result.pattern == "unknown" {
         @env.exit(1)
       }
     }

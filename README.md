@@ -54,6 +54,8 @@ moon-unityfs probe game.bundle --json
 moon-unityfs verify game.bundle        # prints only the verdict
 moon-unityfs scan bundles/             # batch survey + histogram
 moon-unityfs scan bundles/ --jsonl     # one JSON object per file
+moon-unityfs doctor game.bundle        # per-block health + failure pattern
+moon-unityfs doctor game.bundle --json
 ```
 
 Extract node payloads (uncompressed and LZ4 blocks; damaged bundles

@@ -30,6 +30,8 @@ pub const SIGNATURE_SEARCH_LIMIT : Int32 = 1_048_576
 
 pub fn diagnose(Bytes) -> Report
 
+pub fn doctor(Bytes) -> DoctorReport
+
 pub fn extract_nodes(Bytes) -> Result[Array[ExtractedNode], String]
 
 pub fn find_bytes(BytesView, BytesView, Int32, Int32) -> Int32
@@ -67,6 +69,17 @@ pub struct Block {
 pub fn Block::compression(Self) -> Compression
 
 #derive(@debug.Debug)
+pub struct BlockHealth {
+  index : Int32
+  offset : Int32
+  compressed_size : Int64
+  uncompressed_size : Int64
+  compression : String
+  status : String
+  detail : String
+}
+
+#derive(@debug.Debug)
 pub struct BlocksInfo {
   hash : Bytes
   blocks : Array[Block]
@@ -96,6 +109,20 @@ pub(all) enum Compression {
 }
 pub fn Compression::from_bits(UInt32) -> Self
 pub fn Compression::label(Self) -> String
+
+#derive(@debug.Debug)
+pub struct DoctorReport {
+  file_size : Int32
+  verdict : String
+  blocks : Array[BlockHealth]
+  ok_count : Int32
+  failed_count : Int32
+  unsupported_count : Int32
+  pattern : String
+  interpretation : String
+}
+pub fn DoctorReport::to_json(Self) -> String
+pub fn DoctorReport::to_text(Self) -> String
 
 #derive(@debug.Debug)
 pub struct ExtractedNode {
