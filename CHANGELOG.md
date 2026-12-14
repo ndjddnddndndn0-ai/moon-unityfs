@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Documentation: field notes from large-scale bundle surveys
+  (`docs/field-notes.md`), example reproduction guide
+  (`docs/examples-repro.md`), test-case mapping
+  (`docs/test-cases.md`)
+- README: block-table placement flags (`0x40`/`0x80`/`0x200`) and
+  computed data-stream start documented
+- Roadmap: `probe` / `scan` / `doctor` commands and stable error
+  codes queued ahead of wider format coverage
+
 ## 0.1.0 — December season milestone
 
 - UnityFS header, block-table and directory parsers
