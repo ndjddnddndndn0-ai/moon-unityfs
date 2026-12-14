@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `scan` command: recursive directory survey at header +
+  block-table level (no asset data), one line per file (text or
+  JSONL) plus verdict/compression/placement histogram
+
 - `probe` command: every `UnityFS` candidate in the first 4 KiB
   scored as a potential real header (size consistency, legal
   compression bits, parsable block table), health sheet with

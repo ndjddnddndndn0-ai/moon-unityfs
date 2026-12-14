@@ -18,6 +18,7 @@ fn usage() -> Unit {
   println(
     "  moon-unityfs extract <file> <outdir>   write node payloads to a directory",
   )
+  println("  moon-unityfs scan <dir> [--jsonl]      batch survey + histogram")
 }
 
 ///|
@@ -29,6 +30,79 @@ fn read_or_exit(path : String) -> Bytes {
       b""
     }
   }
+}
+
+///|
+/// Recursively collect file paths under `dir`, sorted for stable
+/// output. Unreadable entries are skipped with a note on stdout.
+fn collect_files(dir : String, out : Array[String]) -> Unit {
+  let entries = @fs.read_dir(dir) catch {
+    _ => {
+      println("error: cannot read directory \{dir}")
+      @env.exit(2)
+      []
+    }
+  }
+  for name in entries {
+    let path = dir + "/" + name
+    let is_dir = @fs.is_dir(path) catch { _ => false }
+    if is_dir {
+      collect_files(path, out)
+    } else {
+      out.push(path)
+    }
+  }
+}
+
+///|
+/// Increment `key` in a small association list used for histograms.
+fn bump(counts : Array[(String, Int32)], key : String) -> Unit {
+  for i in 0..<counts.length() {
+    if counts[i].0 == key {
+      counts[i] = (key, counts[i].1 + 1)
+      return
+    }
+  }
+  counts.push((key, 1))
+}
+
+///|
+fn histogram_text(title : String, counts : Array[(String, Int32)]) -> String {
+  let buf = StringBuilder()
+  buf.write_string(title)
+  for (key, n) in counts {
+    buf.write_string(" \{key}=\{n}")
+  }
+  buf.to_string()
+}
+
+///|
+fn histogram_json(counts : Array[(String, Int32)]) -> String {
+  let buf = StringBuilder()
+  buf.write_string("{")
+  for i, (key, n) in counts {
+    if i > 0 {
+      buf.write_string(", ")
+    }
+    buf.write_string("\"\{key}\": \{n}")
+  }
+  buf.write_string("}")
+  buf.to_string()
+}
+
+///|
+/// Lexicographic path order (String's default order compares
+/// length first, which scrambles directory listings).
+fn compare_paths(a : String, b : String) -> Int32 {
+  let av = a.to_array()
+  let bv = b.to_array()
+  let n = Int32::min(av.length(), bv.length())
+  for i in 0..<n {
+    if av[i] != bv[i] {
+      return av[i].to_int() - bv[i].to_int()
+    }
+  }
+  av.length() - bv.length()
 }
 
 ///|
@@ -146,6 +220,46 @@ fn main {
             }
           }
         }
+      }
+    }
+    "scan" => {
+      let dir = args[2]
+      let jsonl = args.contains("--jsonl")
+      let files : Array[String] = []
+      collect_files(dir, files)
+      files.sort_by(compare_paths)
+      let verdicts : Array[(String, Int32)] = []
+      let compressions : Array[(String, Int32)] = []
+      let placements : Array[(String, Int32)] = []
+      let mut scanned = 0
+      for path in files {
+        let data = @fs.read_file_to_bytes(path) catch {
+          _ => {
+            println("skipped unreadable: \{path}")
+            continue
+          }
+        }
+        let summary = @unityfs.scan_summary(data)
+        scanned += 1
+        bump(verdicts, summary.verdict)
+        bump(compressions, summary.compression)
+        bump(placements, summary.block_info)
+        if jsonl {
+          println(summary.to_json_line(path))
+        } else {
+          println(summary.to_text_line(path))
+        }
+      }
+      if jsonl {
+        println(
+          "{\"summary\": {\"files\": \{scanned}, \"verdicts\": \{histogram_json(verdicts)}, \"compression\": \{histogram_json(compressions)}, \"block_info\": \{histogram_json(placements)}}}",
+        )
+      } else {
+        println("---")
+        println("files: \{scanned}")
+        println(histogram_text("verdicts:", verdicts))
+        println(histogram_text("compression:", compressions))
+        println(histogram_text("block_info:", placements))
       }
     }
     _ => {

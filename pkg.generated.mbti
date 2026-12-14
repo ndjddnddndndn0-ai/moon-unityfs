@@ -46,6 +46,8 @@ pub fn probe(Bytes) -> ProbeReport
 
 pub fn repair(Bytes) -> Result[RepairResult, String]
 
+pub fn scan_summary(Bytes) -> ScanSummary
+
 // Errors
 pub(all) suberror ParseError {
   Truncated(String)
@@ -186,6 +188,17 @@ pub struct Report {
 pub fn Report::has_errors(Self) -> Bool
 pub fn Report::to_json(Self) -> String
 pub fn Report::to_text(Self) -> String
+
+#derive(@debug.Debug)
+pub struct ScanSummary {
+  size : Int32
+  verdict : String
+  signature_offset : Int32
+  compression : String
+  block_info : String
+}
+pub fn ScanSummary::to_json_line(Self, String) -> String
+pub fn ScanSummary::to_text_line(Self, String) -> String
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Severity {
