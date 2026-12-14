@@ -119,6 +119,28 @@ The parser never panics on malformed input: out-of-bounds reads raise
   paths, empty paths, traversal/absolute paths
 - Encryption-related header flags, reported as information
 
+## Why this exists
+
+The design comes from surveying real bundles at scale (47,494
+`UnityFS` files retained locally, 11,636 deep-scanned; see
+`docs/field-notes.md` for the full notes and their limits). Three
+findings shape the tool:
+
+- The container layer almost always parses; failure happens
+  after the header. So diagnosis is layered — container, header,
+  block table, blocks — and each layer reports separately
+  instead of one "encrypted or corrupted" verdict.
+- The commonest "won't open" causes are fake headers pushing the
+  real header backwards (1–78 byte prefixes, 40-byte shells,
+  gzip, two-segment splices) and half-encrypted headers whose
+  fields were replaced. They look alike; the checks that
+  separate them (`fileSize` consistency, `flags & 0x3F <= 3`,
+  block-size sums) run before any extraction is attempted.
+- Block-table placement and data-stream alignment vary per
+  bundle (`0x40`/`0x80`/`0x200` flags; data start measured from
+  129 to 816). Everything is computed from the header, never
+  hard-coded.
+
 ## Non-goals
 
 - No asset extraction or deserialization (use AssetStudio/UnityPy
