@@ -35,7 +35,8 @@ pub struct ProbeReport {
   data_start : Int32
   block_count : Int32
   node_count : Int32
-  /// Compressed block sizes sum exactly to the data-stream length.
+  /// Blocks end exactly at the file end (or its 16-byte-aligned
+  /// padding), accounting for explicit v9 block offsets.
   block_sum_ok : Bool
   /// "ok", "failed", or "unknown" (no blocks, or a compression
   /// method this toolkit reports but does not decode).
@@ -77,7 +78,10 @@ fn try_blocks_info(view : BytesView, h : Header) -> BlocksInfo? {
   match decompressed {
     Err(_) => None
     Ok(raw) =>
-      match (Ok(parse_blocks_info(raw[:])) catch { _ => Err(()) }) {
+      match
+        (Ok(parse_blocks_info(raw[:], format_version=h.format_version)) catch {
+          _ => Err(())
+        }) {
         Ok(info) => Some(info)
         Err(_) => None
       }
@@ -109,6 +113,27 @@ fn data_start_of(h : Header) -> Int32 {
 }
 
 ///|
+/// Absolute file offset of a block's compressed data, clamped to
+/// `file_size + 1` when the declared offset is negative or lands
+/// outside the file, so callers' range checks fail cleanly
+/// instead of overflowing Int32 on corrupt v9 offsets.
+fn block_file_offset(
+  data_start : Int32,
+  block : Block,
+  file_size : Int32,
+) -> Int32 {
+  if block.offset < 0 || block.offset > file_size.to_int64() {
+    return file_size + 1
+  }
+  let pos = data_start.to_int64() + block.offset
+  if pos > file_size.to_int64() {
+    file_size + 1
+  } else {
+    pos.to_int()
+  }
+}
+
+///|
 /// Decompress the first data block as a health check. The block's
 /// own compression bits override the header's; zero bits inherit
 /// the header method. Unsupported methods report "unknown", not
@@ -124,10 +149,14 @@ fn first_block_status(
   }
   let block = info.blocks[0]
   let comp_size = block.compressed_size.to_int()
-  if data_start < 0 || comp_size < 0 || data_start + comp_size > view.length() {
+  let block_start = block_file_offset(data_start, block, view.length())
+  if block_start < 0 ||
+    comp_size < 0 ||
+    block_start > view.length() ||
+    comp_size > view.length() - block_start {
     return "failed"
   }
-  let raw = view[data_start:data_start + comp_size]
+  let raw = view[block_start:block_start + comp_size]
   let comp_method = if (block.flags & 0x3F) == 0 {
     h.blocks_info_compression()
   } else {
@@ -290,16 +319,24 @@ pub fn probe(data : Bytes) -> ProbeReport {
         None => (0, 0, false, "unknown")
         Some(info) => {
           let expected_end = data_start.to_int64() +
-            info.total_compressed_size() +
+            info.blocks_end() +
             (if h.blocks_info_at_end() {
               h.blocks_info_compressed_size
             } else {
               0L
             })
+          // Writers may pad the file tail to a 16-byte boundary
+          // after the last block; that still counts as an exact
+          // block layout.
+          let sum_ok = expected_end == file_size.to_int64() ||
+            (
+              expected_end < file_size.to_int64() &&
+              (expected_end + 15L) / 16L * 16L == file_size.to_int64()
+            )
           (
             info.blocks.length(),
             info.nodes.length(),
-            expected_end == file_size.to_int64(),
+            sum_ok,
             first_block_status(view, h, info, data_start),
           )
         }

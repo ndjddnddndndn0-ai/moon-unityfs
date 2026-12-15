@@ -3,8 +3,9 @@
 ## Done (December season, first milestone)
 
 - Big-endian reader with panic-free error handling
-- UnityFS header parser (format v6–v8, 16-byte alignment rule,
-  end-placed block tables)
+- UnityFS header parser (format v6–v9, 16-byte alignment rule,
+  end-placed block tables; v9 block entries carry explicit
+  16-byte-aligned data offsets with inter-block padding)
 - Block-table and directory parser with sanity caps
 - Pure-MoonBit LZ4 block decompression
 - Diagnostics engine: signature/fake-header detection, size and
@@ -32,7 +33,7 @@ format coverage:
 - Wasm web demo: drop a bundle in the browser, get the report
   (the library is target-independent; only file I/O differs)
 - Publish to mooncakes with CI (moon test on wasm-gc and native)
-- More fixtures: format v8, LZ4 data blocks, padding flag (0x200),
+- More fixtures: format v8, LZ4 data blocks,
   legacy UnityWeb detection
 - Addressables catalog sanity checks (catalog/bundle pairing)
 

@@ -147,11 +147,11 @@ pub fn diagnose(data : Bytes) -> Report {
   match header {
     None => ()
     Some(h) => {
-      if h.format_version < 6 || h.format_version > 8 {
+      if h.format_version < 6 || h.format_version > 9 {
         add(
           Warn,
           "UNKNOWN_FORMAT_VERSION",
-          "format version \{h.format_version} is outside the known 6..8 range",
+          "format version \{h.format_version} is outside the known 6..9 range",
         )
       }
       let actual_size = (file_size - signature_offset).to_int64()
@@ -228,7 +228,10 @@ pub fn diagnose(data : Bytes) -> Report {
               "block table could not be read: \{msg}; header-only report",
             )
           Ok(raw) =>
-            match (Ok(parse_blocks_info(raw[:])) catch { e => Err(e) }) {
+            match
+              (Ok(parse_blocks_info(raw[:], format_version=h.format_version)) catch {
+                e => Err(e)
+              }) {
               Ok(info) => blocks_info = Some(info)
               Err(e) =>
                 add(
@@ -262,6 +265,13 @@ pub fn diagnose(data : Bytes) -> Report {
             "block \{i} has zero compressed size but \{b.uncompressed_size} uncompressed bytes",
           )
         }
+        if b.offset < 0 {
+          add(
+            Error,
+            "BLOCK_OFFSET_NEGATIVE",
+            "block \{i} has negative data offset \{b.offset}",
+          )
+        }
         match b.compression() {
           Unknown(n) =>
             add(
@@ -275,17 +285,9 @@ pub fn diagnose(data : Bytes) -> Report {
       match header {
         None => ()
         Some(h) => {
-          let data_start = if h.blocks_info_at_end() {
-            if needs_header_alignment(h.format_version, h.unity_version) {
-              align16(h.header_end)
-            } else {
-              h.header_end
-            }
-          } else {
-            h.blocks_info_offset + h.blocks_info_compressed_size.to_int()
-          }
+          let data_start = data_start_of(h)
           let expected_end = data_start.to_int64() +
-            info.total_compressed_size() +
+            info.blocks_end() +
             (if h.blocks_info_at_end() {
               h.blocks_info_compressed_size
             } else {
@@ -306,11 +308,14 @@ pub fn diagnose(data : Bytes) -> Report {
       let total = info.total_uncompressed_size()
       let seen : Array[String] = []
       for node in info.nodes {
-        if node.offset < 0 || node.size < 0 || node.offset + node.size > total {
+        if node.offset < 0 ||
+          node.size < 0 ||
+          node.offset > total ||
+          node.size > total - node.offset {
           add(
             Error,
             "NODE_OUT_OF_RANGE",
-            "node '\{node.path}' spans [\{node.offset}, \{node.offset + node.size}) outside the \{total}-byte data stream",
+            "node '\{node.path}' at offset \{node.offset} with size \{node.size} lies outside the \{total}-byte data stream",
           )
         }
         if node.path == "" {

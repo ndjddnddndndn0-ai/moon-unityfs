@@ -412,3 +412,109 @@ test "node path safety" {
   assert_true(!@moon-unityfs.is_safe_node_path("a/../b"))
   assert_true(!@moon-unityfs.is_safe_node_path(""))
 }
+
+///|
+/// Build a format-version-9 bundle: block entries carry an
+/// explicit i64 data offset, blocks are 16-byte aligned with
+/// padding between them, and flag 0x200 aligns the data stream.
+/// Two uncompressed blocks hold the standard two nodes.
+fn build_bundle_v9(block1_offset_override~ : Int64 = -999999L) -> Bytes {
+  let block0 : Bytes = b"HELLO-CAB-DATA"
+  let block1 : Bytes = b"RESSDATA"
+  let block1_offset = if block1_offset_override != -999999L {
+    block1_offset_override
+  } else {
+    16L // block0 (14 bytes) padded to a 16-byte boundary
+  }
+  let info_arr : Array[Byte] = []
+  for _ in 0..<16 {
+    info_arr.push(0)
+  }
+  w_u32(info_arr, 2) // block count
+  w_u32(info_arr, block0.length())
+  w_u32(info_arr, block0.length())
+  w_u16(info_arr, 0) // block flags: none
+  w_i64(info_arr, 0) // v9 explicit offset
+  w_u32(info_arr, block1.length())
+  w_u32(info_arr, block1.length())
+  w_u16(info_arr, 0)
+  w_i64(info_arr, block1_offset)
+  w_u32(info_arr, 2) // node count
+  w_i64(info_arr, 0)
+  w_i64(info_arr, 14)
+  w_u32(info_arr, 4) // serialized
+  w_cstring(info_arr, "CAB-0123456789abcdef0123456789abcdef")
+  w_i64(info_arr, 14)
+  w_i64(info_arr, 8)
+  w_u32(info_arr, 0)
+  w_cstring(info_arr, "CAB-0123456789abcdef0123456789abcdef.resS")
+  let info = Bytes::from_array(info_arr)
+  let header : Array[Byte] = []
+  w_cstring(header, "UnityFS")
+  w_u32(header, 9)
+  w_cstring(header, "5.x.x")
+  w_cstring(header, "6000.7.0f1")
+  let header_end = header.length() + 8 + 4 + 4 + 4
+  let table_start = (header_end + 15) / 16 * 16
+  let data_start = (table_start + info.length() + 15) / 16 * 16
+  let total = data_start + block1_offset.to_int() + block1.length()
+  w_i64(header, total.to_int64())
+  w_u32(header, info.length())
+  w_u32(header, info.length())
+  w_u32(header, 0x240) // combined info + data-stream padding
+  for _ in header_end..<table_start {
+    header.push(0)
+  }
+  w_bytes(header, info)
+  for _ in (table_start + info.length())..<data_start {
+    header.push(0)
+  }
+  w_bytes(header, block0)
+  for _ in block0.length()..<block1_offset.to_int() {
+    header.push(0)
+  }
+  w_bytes(header, block1)
+  Bytes::from_array(header)
+}
+
+///|
+test "format v9 explicit block offsets diagnose ok" {
+  let bundle = build_bundle_v9()
+  let report = @moon-unityfs.diagnose(bundle)
+  assert_eq(report.verdict, "ok")
+  match report.blocks_info {
+    Some(info) => {
+      assert_eq(info.blocks.length(), 2)
+      assert_eq(info.blocks[0].offset, 0L)
+      assert_eq(info.blocks[1].offset, 16L)
+      assert_eq(info.nodes.length(), 2)
+      assert_eq(info.blocks_end(), 24L)
+    }
+    None => assert_true(false)
+  }
+  let probed = @moon-unityfs.probe(bundle)
+  assert_eq(probed.verdict, "ok")
+  assert_true(probed.block_sum_ok)
+  assert_eq(probed.node_count, 2)
+  let checked = @moon-unityfs.doctor(bundle)
+  assert_eq(checked.ok_count, 2)
+  assert_eq(checked.failed_count, 0)
+  assert_eq(checked.pattern, "none")
+  match @moon-unityfs.extract_nodes(bundle) {
+    Ok(nodes) => {
+      assert_eq(nodes.length(), 2)
+      assert_eq(nodes[0].data, b"HELLO-CAB-DATA")
+      assert_eq(nodes[1].data, b"RESSDATA")
+    }
+    Err(_) => assert_true(false)
+  }
+}
+
+///|
+test "format v9 negative block offset is damaged" {
+  let report = @moon-unityfs.diagnose(
+    build_bundle_v9(block1_offset_override=-16L),
+  )
+  assert_eq(report.verdict, "damaged")
+  assert_true(report.has_errors())
+}

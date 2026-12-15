@@ -1,11 +1,18 @@
 ///|
-/// One data block: sizes and compression. Blocks decompress one by
-/// one and concatenate into the stream the directory offsets refer to.
+/// One data block: sizes, compression and placement. Blocks
+/// decompress one by one and concatenate into the stream the
+/// directory offsets refer to.
 #derive(Debug)
 pub struct Block {
   uncompressed_size : Int64
   compressed_size : Int64
   flags : Int32
+  /// Offset of the compressed data relative to the data-stream
+  /// start. Format version 9 stores this explicitly per block
+  /// (blocks are 16-byte aligned, so padding can sit between
+  /// them); earlier versions pack blocks contiguously, so the
+  /// offset is the cumulative compressed size of prior blocks.
+  offset : Int64
 }
 
 ///|
@@ -62,6 +69,30 @@ pub fn BlocksInfo::total_compressed_size(self : BlocksInfo) -> Int64 {
 }
 
 ///|
+/// End of the last block relative to the data-stream start:
+/// max(offset + compressed_size) over all blocks. Unlike the
+/// compressed-size sum this accounts for inter-block alignment
+/// padding in format v9. Saturates instead of overflowing on
+/// corrupt offsets, so range checks against the file size stay
+/// meaningful.
+pub fn BlocksInfo::blocks_end(self : BlocksInfo) -> Int64 {
+  let mut end : Int64 = 0
+  for b in self.blocks {
+    if b.offset >= 0 && b.compressed_size >= 0 {
+      let block_end = if b.offset > 4611686018427387903L - b.compressed_size {
+        4611686018427387903L
+      } else {
+        b.offset + b.compressed_size
+      }
+      if block_end > end {
+        end = block_end
+      }
+    }
+  }
+  end
+}
+
+///|
 /// Sanity caps so a corrupt count cannot make the parser allocate or
 /// loop without bound. Real bundles stay far below these.
 pub const MAX_BLOCKS : Int32 = 1_000_000
@@ -70,8 +101,14 @@ pub const MAX_BLOCKS : Int32 = 1_000_000
 pub const MAX_NODES : Int32 = 1_000_000
 
 ///|
-/// Parse a decompressed block table.
-pub fn parse_blocks_info(data : BytesView) -> BlocksInfo raise ParseError {
+/// Parse a decompressed block table. `format_version` comes from
+/// the header: version 9 block entries carry an extra i64 data
+/// offset after the flags; earlier versions do not, and their
+/// blocks pack contiguously.
+pub fn parse_blocks_info(
+  data : BytesView,
+  format_version~ : Int32 = 8,
+) -> BlocksInfo raise ParseError {
   let r = Reader::new(data)
   let hash_view = r.read_bytes(16, "blocks_info.hash")
   let hash_buf = Buffer()
@@ -82,14 +119,22 @@ pub fn parse_blocks_info(data : BytesView) -> BlocksInfo raise ParseError {
     raise Implausible("block_count=\{block_count}")
   }
   let blocks : Array[Block] = []
+  let mut packed_offset : Int64 = 0
   for _ in 0..<block_count {
     let uncompressed_size = r.read_u32_be("block.uncompressed_size")
     let compressed_size = r.read_u32_be("block.compressed_size")
     let flags = r.read_u16_be("block.flags")
+    let offset = if format_version >= 9 {
+      r.read_i64_be("block.offset")
+    } else {
+      packed_offset
+    }
+    packed_offset += compressed_size.to_int64()
     blocks.push({
       uncompressed_size: uncompressed_size.to_int64(),
       compressed_size: compressed_size.to_int64(),
       flags,
+      offset,
     })
   }
   let node_count = r.read_i32_be("blocks_info.node_count")

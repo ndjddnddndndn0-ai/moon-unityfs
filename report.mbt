@@ -83,7 +83,7 @@ pub fn Report::to_json(self : Report) -> String {
           buf.write_string(", ")
         }
         buf.write_string(
-          "{\"uncompressed_size\": \{b.uncompressed_size}, \"compressed_size\": \{b.compressed_size}, \"compression\": \"\{b.compression().label()}\"}",
+          "{\"uncompressed_size\": \{b.uncompressed_size}, \"compressed_size\": \{b.compressed_size}, \"offset\": \{b.offset}, \"compression\": \"\{b.compression().label()}\"}",
         )
       }
       buf.write_string("],\n")

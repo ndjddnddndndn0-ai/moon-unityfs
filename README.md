@@ -120,6 +120,10 @@ The parser never panics on malformed input: out-of-bounds reads raise
   (unaligned) to 816 depending on block count
 - Block table decompression: uncompressed and LZ4/LZ4HC (pure
   MoonBit LZ4 decoder included); LZMA is reported, not decoded
+- Format versions 6–9: v9 block entries carry an explicit data
+  offset per block (16-byte aligned, padding between blocks);
+  block data is located by that offset, not by assuming
+  contiguous packing
 - Block sanity: counts, sizes, per-block compression, total data fit
 - Directory sanity: node ranges inside the data stream, duplicate
   paths, empty paths, traversal/absolute paths

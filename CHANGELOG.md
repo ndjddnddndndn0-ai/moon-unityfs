@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Format version 9 support: block-table entries carry an explicit
+  i64 data offset (blocks are 16-byte aligned, padding between
+  them). `diagnose` / `probe` / `doctor` / `extract` all locate
+  block data by that offset instead of assuming contiguous
+  packing; earlier versions keep cumulative offsets. On a local
+  reference corpus of latest-engine bundles this turned every
+  v9 package from damaged / ok-with-warnings (directory misread
+  as empty, multi-block tables unparsable) into ok. Report JSON
+  gains a per-block `offset` field
+- `tools/fuzz_mutations.py`: deterministic mutation harness
+  (truncation, fake headers 1..128, field extremes, byte flips,
+  random garbage) asserting no crashes and legal verdicts
+
 - `doctor` command: per-block decompression health (ok / failed /
   unsupported, block flags overriding global, zero inheriting)
   with failure-pattern classification — first-only, last-only,

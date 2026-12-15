@@ -40,7 +40,7 @@ pub fn is_safe_node_path(String) -> Bool
 
 pub fn lz4_decompress(BytesView, Int32) -> Result[Bytes, String]
 
-pub fn parse_blocks_info(BytesView) -> BlocksInfo raise ParseError
+pub fn parse_blocks_info(BytesView, format_version? : Int32) -> BlocksInfo raise ParseError
 
 pub fn parse_header(BytesView, Int32, Int32) -> Header raise ParseError
 
@@ -65,6 +65,7 @@ pub struct Block {
   uncompressed_size : Int64
   compressed_size : Int64
   flags : Int32
+  offset : Int64
 }
 pub fn Block::compression(Self) -> Compression
 
@@ -85,6 +86,7 @@ pub struct BlocksInfo {
   blocks : Array[Block]
   nodes : Array[Node]
 }
+pub fn BlocksInfo::blocks_end(Self) -> Int64
 pub fn BlocksInfo::total_compressed_size(Self) -> Int64
 pub fn BlocksInfo::total_uncompressed_size(Self) -> Int64
 

@@ -111,7 +111,10 @@ fn check_block(
     status: "failed",
     detail: "",
   }
-  if offset < 0 || comp_size < 0 || offset + comp_size > view.length() {
+  if offset < 0 ||
+    comp_size < 0 ||
+    offset > view.length() ||
+    comp_size > view.length() - offset {
     return {
       ..base,
       detail: "block range [\{offset}, \{offset + comp_size}) exceeds " +
@@ -206,11 +209,11 @@ pub fn doctor(data : Bytes) -> DoctorReport {
       }
   }
   let view = data[:]
-  let mut pos = data_start_of(header)
+  let data_start = data_start_of(header)
   let blocks : Array[BlockHealth] = []
   for index, block in info.blocks {
+    let pos = block_file_offset(data_start, block, view.length())
     blocks.push(check_block(view, header, index, block, pos))
-    pos += block.compressed_size.to_int()
   }
   let mut ok_count = 0
   let mut failed_count = 0
