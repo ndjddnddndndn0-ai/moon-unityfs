@@ -21,6 +21,51 @@ pub fn Block::compression(self : Block) -> Compression {
 }
 
 ///|
+/// Effective compression of a data block: the block's own flag
+/// bits override the header's; zero bits inherit the header
+/// comp_method (which nominally describes the block table, so callers
+/// that can check the bytes also apply the stored-plain evidence
+/// rule — see doctor/probe).
+pub fn Block::effective_compression(
+  self : Block,
+  header : Header,
+) -> Compression {
+  if (self.flags & 0x3F) == 0 {
+    header.blocks_info_compression()
+  } else {
+    self.compression()
+  }
+}
+
+///|
+/// Decompress one block-table or data-block payload with the
+/// given method. Uncompressed, LZ4/LZ4HC and LZMA are decoded by
+/// the pure-MoonBit decoders; LZHAM and unknown comp_methods are
+/// reported as unsupported, never guessed at.
+pub fn decompress_payload(
+  comp_method : Compression,
+  raw : BytesView,
+  expected_size : Int32,
+) -> Result[Bytes, String] {
+  match comp_method {
+    None =>
+      if raw.length() < expected_size {
+        Err(
+          "uncompressed payload holds \{raw.length()} bytes, declares \{expected_size}",
+        )
+      } else {
+        let buf = Buffer()
+        buf.write_bytesview(raw[0:expected_size])
+        Ok(buf.to_bytes())
+      }
+    Lz4 | Lz4hc => lz4_decompress(raw, expected_size)
+    Lzma => lzma_decompress(raw, expected_size)
+    Lzham => Err("lzham decompression is not supported")
+    Unknown(n) => Err("unknown compression \{n}")
+  }
+}
+
+///|
 /// One named file inside the bundle (a `CAB-<hash>` serialized file or
 /// a `.resS` / `.resource` stream). Offsets are relative to the
 /// concatenated decompressed block stream.

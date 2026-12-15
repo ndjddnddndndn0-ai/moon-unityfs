@@ -6,9 +6,10 @@ committed as binaries; regenerate them locally:
 
 ```sh
 python3 tools/make_fixtures.py
+python3 tools/make_lzma_fixtures.py
 ```
 
-This produces four bundles covering the cases the diagnostics engine
+This produces eight bundles covering the cases the diagnostics engine
 distinguishes:
 
 | File | Construction | Expected verdict |
@@ -17,6 +18,10 @@ distinguishes:
 | `lz4-info.bundle` | valid bundle, LZ4-compressed block table | `ok` |
 | `fake-header.bundle` | healthy bundle behind a junk prefix | `repairable-fake-header` |
 | `truncated.bundle` | healthy bundle cut short | `damaged` |
+| `lzma-info.bundle` | LZMA-compressed block table, plain data block | `ok` |
+| `lzma-data.bundle` | plain block table, LZMA-compressed data block | `ok` |
+| `lzma-mixed.bundle` | LZMA table; LZMA + LZ4 + plain blocks | `ok` |
+| `lzma-inherit.bundle` | LZMA table; zero-flag block inheriting LZMA | `ok` |
 
 Verify each one:
 
@@ -35,6 +40,6 @@ _build/native/debug/build/cmd/main/main.exe repair examples/fake-header.bundle f
 _build/native/debug/build/cmd/main/main.exe verify fixed.bundle   # ok
 ```
 
-The same constructions back the 16 test fixtures in
-`moon-unityfs_test.mbt`; see `docs/test-cases.md` for the mapping from
-real-world failure modes to fixtures.
+The same constructions back the test fixtures in
+`moon-unityfs_test.mbt` and `lzma_test.mbt`; see `docs/test-cases.md`
+for the mapping from real-world failure modes to fixtures.

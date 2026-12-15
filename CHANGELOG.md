@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- LZMA support, end to end: pure-MoonBit LZMA1 range-coder decoder
+  (`lzma.mbt`, no external library or FFI) for the `.lzma` alone
+  stream Unity writes (properties byte + dictionary size +
+  uncompressed-size field; the size-field-less variant is also
+  recognised). LZMA block tables now decode for full block-table
+  and directory health checks, and LZMA data blocks decode in
+  `probe` / `doctor` / `extract` with the same per-block
+  flag override/inherit and stored-plain evidence rules as LZ4.
+  LZHAM and zstd remain reported-as-unsupported. Synthetic LZMA
+  fixtures (table, data, mixed flags, inherit, corrupt) in
+  `lzma_test.mbt`, regenerable example bundles via
+  `tools/make_lzma_fixtures.py`
+
 - Format version 9 support: block-table entries carry an explicit
   i64 data offset (blocks are 16-byte aligned, padding between
   them). `diagnose` / `probe` / `doctor` / `extract` all locate

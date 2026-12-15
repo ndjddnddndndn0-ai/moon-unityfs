@@ -11,7 +11,7 @@ pub struct BlockHealth {
   /// the header's, zero bits inherit the header method.
   compression : String
   /// "ok", "failed", or "unsupported" (a method this toolkit
-  /// reports but does not decode, e.g. LZMA — a tooling limit,
+  /// reports but does not decode, e.g. LZHAM — a tooling limit,
   /// not bundle damage).
   status : String
   detail : String
@@ -96,11 +96,7 @@ fn check_block(
   block : Block,
   offset : Int32,
 ) -> BlockHealth {
-  let comp_method = if (block.flags & 0x3F) == 0 {
-    header.blocks_info_compression()
-  } else {
-    block.compression()
-  }
+  let comp_method = block.effective_compression(header)
   let comp_size = block.compressed_size.to_int()
   let base : BlockHealth = {
     index,
@@ -130,13 +126,10 @@ fn check_block(
   if (block.flags & 0x3F) == 0 &&
     comp_method != None &&
     comp_size >= block.uncompressed_size.to_int() {
-    let inherited_ok = match comp_method {
-      Lz4 | Lz4hc =>
-        match lz4_decompress(raw, block.uncompressed_size.to_int()) {
-          Ok(_) => true
-          Err(_) => false
-        }
-      _ => false
+    let inherited_ok = match
+      decompress_payload(comp_method, raw, block.uncompressed_size.to_int()) {
+      Ok(_) => true
+      Err(_) => false
     }
     if !inherited_ok {
       return {
@@ -159,9 +152,15 @@ fn check_block(
           "declares \{block.uncompressed_size}",
         }
       }
-    Lz4 | Lz4hc =>
-      match lz4_decompress(raw, block.uncompressed_size.to_int()) {
-        Ok(_) => { ..base, status: "ok", detail: "lz4 decompresses cleanly", }
+    Lz4 | Lz4hc | Lzma =>
+      match
+        decompress_payload(comp_method, raw, block.uncompressed_size.to_int()) {
+        Ok(_) =>
+          {
+            ..base,
+            status: "ok",
+            detail: "\{comp_method.label()} decompresses cleanly",
+          }
         Err(msg) => { ..base, detail: msg, }
       }
     _ =>

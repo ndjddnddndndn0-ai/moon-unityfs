@@ -58,8 +58,8 @@ moon-unityfs doctor game.bundle        # per-block health + failure pattern
 moon-unityfs doctor game.bundle --json
 ```
 
-Extract node payloads (uncompressed and LZ4 blocks; damaged bundles
-are refused, unsafe paths are skipped):
+Extract node payloads (uncompressed, LZ4 and LZMA blocks; damaged
+bundles are refused, unsafe paths are skipped):
 
 ```sh
 moon-unityfs extract game.bundle out/
@@ -118,8 +118,12 @@ The parser never panics on malformed input: out-of-bounds reads raise
   data-stream start is computed from the actual block-table size,
   not a constant — in real batches it lands anywhere from 129
   (unaligned) to 816 depending on block count
-- Block table decompression: uncompressed and LZ4/LZ4HC (pure
-  MoonBit LZ4 decoder included); LZMA is reported, not decoded
+- Block table and data-block decompression: uncompressed,
+  LZ4/LZ4HC and LZMA (compression type 1), all decoded by
+  pure-MoonBit decoders included in this package — LZMA block
+  tables and LZMA data blocks get the same block-table and
+  directory health checks as every other method. Per-block flag
+  bits override the header method; zero bits inherit it
 - Format versions 6–9: v9 block entries carry an explicit data
   offset per block (16-byte aligned, padding between blocks);
   block data is located by that offset, not by assuming
@@ -157,13 +161,15 @@ findings shape the tool:
   after the container checks out)
 - No decryption: UnityCN or custom encryption is detected and
   reported where flags reveal it, never guessed at
-- No LZMA decoding yet (see `docs/ROADMAP.md`)
+- No LZHAM or zstd decoding: those methods are reported as
+  unsupported, never guessed at
 
 ## Development
 
 ```sh
-moon test                      # 16 tests, all fixtures synthetic
+moon test                      # 46 tests, all fixtures synthetic
 python3 tools/make_fixtures.py # regenerate examples/*.bundle
+python3 tools/make_lzma_fixtures.py # regenerate LZMA examples
 ```
 
 All test fixtures are generated in code (`moon-unityfs_test.mbt` and

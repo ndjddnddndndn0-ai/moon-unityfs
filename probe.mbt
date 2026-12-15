@@ -65,16 +65,11 @@ fn try_blocks_info(view : BytesView, h : Header) -> BlocksInfo? {
     return None
   }
   let info_bytes = view[info_start:info_end]
-  let decompressed : Result[Bytes, String] = match h.blocks_info_compression() {
-    None => {
-      let buf = Buffer()
-      buf.write_bytesview(info_bytes)
-      Ok(buf.to_bytes())
-    }
-    Lz4 | Lz4hc =>
-      lz4_decompress(info_bytes, h.blocks_info_uncompressed_size.to_int())
-    _ => Err("unsupported")
-  }
+  let decompressed = decompress_payload(
+    h.blocks_info_compression(),
+    info_bytes,
+    h.blocks_info_uncompressed_size.to_int(),
+  )
   match decompressed {
     Err(_) => None
     Ok(raw) =>
@@ -157,23 +152,17 @@ fn first_block_status(
     return "failed"
   }
   let raw = view[block_start:block_start + comp_size]
-  let comp_method = if (block.flags & 0x3F) == 0 {
-    h.blocks_info_compression()
-  } else {
-    block.compression()
-  }
+  let comp_method = block.effective_compression(h)
   // Same zero-flags rule as doctor: header bits describe the
-  // block table, so plain bytes under an LZ4 header are healthy.
+  // block table, so plain bytes under a compressed header are
+  // healthy.
   if (block.flags & 0x3F) == 0 &&
     comp_method != None &&
     comp_size >= block.uncompressed_size.to_int() {
-    let inherited_ok = match comp_method {
-      Lz4 | Lz4hc =>
-        match lz4_decompress(raw, block.uncompressed_size.to_int()) {
-          Ok(_) => true
-          Err(_) => false
-        }
-      _ => false
+    let inherited_ok = match
+      decompress_payload(comp_method, raw, block.uncompressed_size.to_int()) {
+      Ok(_) => true
+      Err(_) => false
     }
     if !inherited_ok {
       return "ok"
@@ -186,8 +175,9 @@ fn first_block_status(
       } else {
         "failed"
       }
-    Lz4 | Lz4hc =>
-      match lz4_decompress(raw, block.uncompressed_size.to_int()) {
+    Lz4 | Lz4hc | Lzma =>
+      match
+        decompress_payload(comp_method, raw, block.uncompressed_size.to_int()) {
         Ok(_) => "ok"
         Err(_) => "failed"
       }

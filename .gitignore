@@ -3,3 +3,6 @@ _build/
 .mooncakes/
 *.bundle
 !examples/*.bundle
+
+# Regenerable LZMA example bundles (tools/make_lzma_fixtures.py)
+examples/lzma-*.bundle

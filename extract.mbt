@@ -10,10 +10,12 @@ pub struct ExtractedNode {
 ///|
 /// Decompress the data blocks and slice out every directory node.
 ///
-/// Supports uncompressed and LZ4/LZ4HC blocks. LZMA/LZHAM blocks and
-/// structurally damaged bundles produce an error string instead of
-/// partial output. This extracts container payloads only; it does
-/// not deserialize Unity objects.
+/// Supports uncompressed, LZ4/LZ4HC and LZMA blocks (per-block
+/// flag bits override the header comp_method, zero bits inherit it,
+/// with the same stored-plain evidence rule as doctor/probe).
+/// LZHAM blocks and structurally damaged bundles produce an error
+/// string instead of partial output. This extracts container
+/// payloads only; it does not deserialize Unity objects.
 pub fn extract_nodes(data : Bytes) -> Result[Array[ExtractedNode], String] {
   let report = diagnose(data)
   let header = match report.header {
@@ -40,16 +42,23 @@ pub fn extract_nodes(data : Bytes) -> Result[Array[ExtractedNode], String] {
       return Err("block \{idx} lies outside the file")
     }
     let raw = view[pos:pos + comp_size]
-    match block.compression() {
-      None => stream.write_bytesview(raw)
-      Lz4 | Lz4hc =>
-        match lz4_decompress(raw, block.uncompressed_size.to_int()) {
-          Ok(out) => stream.write_bytesview(out[:])
-          Err(msg) => return Err("block \{idx}: \{msg}")
-        }
-      Lzma => return Err("block \{idx}: lzma decompression is not supported")
-      Lzham => return Err("block \{idx}: lzham decompression is not supported")
-      Unknown(n) => return Err("block \{idx}: unknown compression \{n}")
+    let comp_method = block.effective_compression(header)
+    // Zero flag bits under a compressed header usually mean the
+    // block is stored plain (header bits describe the block
+    // table); believe the bytes when they fit uncompressed and
+    // the inherited comp_method cannot decode them.
+    let plain_evidence = (block.flags & 0x3F) == 0 &&
+      comp_method != None &&
+      comp_size >= block.uncompressed_size.to_int() &&
+      (match
+        decompress_payload(comp_method, raw, block.uncompressed_size.to_int()) {
+        Ok(_) => false
+        Err(_) => true
+      })
+    let effective = if plain_evidence { None } else { comp_method }
+    match decompress_payload(effective, raw, block.uncompressed_size.to_int()) {
+      Ok(out) => stream.write_bytesview(out[:])
+      Err(msg) => return Err("block \{idx}: \{msg}")
     }
   }
   let stream_bytes = stream.to_bytes()

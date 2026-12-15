@@ -10,6 +10,11 @@ ranked list and the survey behind it.
 |---|---|---|
 | Healthy bundle, uncompressed block table | `healthy.bundle` / in-code equivalent | verdict `ok`, structure finding only |
 | LZ4-compressed block table (the common case: all 11,629 plaintext bundles in the deep scan are LZ4HC) | `lz4-info.bundle` | verdict `ok`, block table decoded by the pure-MoonBit LZ4 decoder |
+| LZMA-compressed block table (compression type 1, 5–15% of batches) | `lzma-info.bundle` / in-code fixture | verdict `ok`, block table and directory decoded by the pure-MoonBit LZMA1 decoder; plain zero-flag block passes via stored-plain evidence |
+| LZMA-compressed data block | `lzma-data.bundle` / in-code fixture | doctor `ok`, extract returns the exact payload |
+| Mixed per-block flags (LZMA + LZ4 + plain under an LZMA table) | `lzma-mixed.bundle` / in-code fixture | all three blocks `ok`, extract concatenates exactly |
+| Zero block flags inheriting header LZMA | `lzma-inherit.bundle` / in-code fixture | block decoded as LZMA, doctor/extract `ok` |
+| Corrupt LZMA stream (block or table) | in-code fixtures | doctor `failed` / `BLOCKS_INFO_UNREADABLE` finding, never a panic |
 | Fake-header prefix (junk bytes before the signature; measured 1–78 bytes in the wild) | `fake-header.bundle` | verdict `repairable-fake-header`; `repair` strips the prefix and re-diagnosis returns `ok` |
 | Truncation / half-downloaded bundle | `truncated.bundle` | verdict `damaged`, size/range findings name the inconsistency instead of a decompression error |
 | End-placed block table (flag `0x80`) | in-code fixture | block table read from the file tail, data stream starts after the header |
@@ -31,14 +36,12 @@ From the field notes, in the order they bite:
 - 40-byte shell and gzip shell unwrapping before signature
   search.
 - Two-segment splices (`objects=0` with a second segment).
-- Per-block compression flags overriding global flags during
-  extraction.
-- LZMA block tables: reported, not decoded (explicit non-goal
-  until a maintained pure-MoonBit LZMA decoder exists).
+- LZHAM / zstd payloads: reported as unsupported, not decoded.
 
 Run everything:
 
 ```sh
-moon test                      # 16 tests
+moon test                      # 46 tests
 python3 tools/make_fixtures.py # regenerate examples/*.bundle
+python3 tools/make_lzma_fixtures.py # regenerate LZMA examples
 ```

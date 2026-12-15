@@ -207,19 +207,11 @@ pub fn diagnose(data : Bytes) -> Report {
         )
       } else {
         let info_bytes = view[info_start:info_end]
-        let decompressed : Result[Bytes, String] = match
-          h.blocks_info_compression() {
-          None => {
-            let buf = Buffer()
-            buf.write_bytesview(info_bytes)
-            Ok(buf.to_bytes())
-          }
-          Lz4 | Lz4hc =>
-            lz4_decompress(info_bytes, h.blocks_info_uncompressed_size.to_int())
-          Lzma => Err("lzma block-table decompression is not supported yet")
-          Lzham => Err("lzham block-table decompression is not supported")
-          Unknown(n) => Err("unknown block-table compression \{n}")
-        }
+        let decompressed = decompress_payload(
+          h.blocks_info_compression(),
+          info_bytes,
+          h.blocks_info_uncompressed_size.to_int(),
+        )
         match decompressed {
           Err(msg) =>
             add(

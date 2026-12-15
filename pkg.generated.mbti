@@ -28,6 +28,8 @@ pub const PROBE_WINDOW : Int32 = 4096
 
 pub const SIGNATURE_SEARCH_LIMIT : Int32 = 1_048_576
 
+pub fn decompress_payload(Compression, BytesView, Int32) -> Result[Bytes, String]
+
 pub fn diagnose(Bytes) -> Report
 
 pub fn doctor(Bytes) -> DoctorReport
@@ -39,6 +41,8 @@ pub fn find_bytes(BytesView, BytesView, Int32, Int32) -> Int32
 pub fn is_safe_node_path(String) -> Bool
 
 pub fn lz4_decompress(BytesView, Int32) -> Result[Bytes, String]
+
+pub fn lzma_decompress(BytesView, Int32) -> Result[Bytes, String]
 
 pub fn parse_blocks_info(BytesView, format_version? : Int32) -> BlocksInfo raise ParseError
 
@@ -68,6 +72,7 @@ pub struct Block {
   offset : Int64
 }
 pub fn Block::compression(Self) -> Compression
+pub fn Block::effective_compression(Self, Header) -> Compression
 
 #derive(@debug.Debug)
 pub struct BlockHealth {
