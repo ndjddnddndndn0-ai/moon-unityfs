@@ -27,6 +27,11 @@ fn write_i64_be(arr : Array[Byte], offset : Int32, value : Int64) -> Unit {
 /// is reported, not guessed at. The repaired bytes are re-diagnosed
 /// and the verdict is returned so callers can see what remains.
 pub fn repair(data : Bytes) -> Result[RepairResult, String] {
+  if is_webdata(data) {
+    return Err(
+      "UnityWebData1.0 container: the directory before the embedded bundle is legitimate, not a fake header; stripping it would destroy the container, so there is nothing to repair here",
+    )
+  }
   let view = data[:]
   let offset = find_bytes(view, b"UnityFS\x00"[:], 0, SIGNATURE_SEARCH_LIMIT)
   if offset < 0 {

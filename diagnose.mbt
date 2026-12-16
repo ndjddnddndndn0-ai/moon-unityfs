@@ -90,12 +90,70 @@ pub fn diagnose(data : Bytes) -> Report {
   fn add(severity : Severity, code : String, message : String) -> Unit {
     findings.push({ severity, code, message, })
   }
-  let signature_offset = find_bytes(
+  let mut signature_offset = find_bytes(
     view,
     b"UnityFS\x00"[:],
     0,
     SIGNATURE_SEARCH_LIMIT,
   )
+  // A UnityWebData container legitimately precedes the embedded
+  // bundle with its directory; that prefix must not be read as a
+  // fake header (stripping it would destroy the container), and
+  // the bundle's bounds are its directory entry, not the file.
+  let mut container_entry : WebDataEntry? = None
+  let mut bundle_end = file_size
+  if is_webdata(data) {
+    match parse_webdata(data) {
+      Err(msg) => {
+        add(
+          Error,
+          "WEBDATA_PARSE",
+          "UnityWebData1.0 directory is malformed: \{msg}",
+        )
+        return {
+          file_size,
+          signature_offset,
+          header: None,
+          blocks_info: None,
+          findings,
+          verdict: "damaged",
+        }
+      }
+      Ok(container) =>
+        match container.bundle_entry(data) {
+          None => {
+            add(
+              Info,
+              "WEBDATA_CONTAINER",
+              "UnityWebData1.0 container with \{container.entries.length()} entries; no entry holds a UnityFS bundle",
+            )
+            add(
+              Warn,
+              "NO_EMBEDDED_BUNDLE",
+              "container directory is valid but contains no UnityFS bundle to check",
+            )
+            return {
+              file_size,
+              signature_offset: -1,
+              header: None,
+              blocks_info: None,
+              findings,
+              verdict: "ok-with-warnings",
+            }
+          }
+          Some(entry) => {
+            signature_offset = entry.offset.to_int()
+            bundle_end = (entry.offset + entry.size).to_int()
+            add(
+              Info,
+              "WEBDATA_CONTAINER",
+              "UnityWebData1.0 container: \{container.entries.length()} entries, embedded bundle '\{entry.path}' at offset \{entry.offset} (\{entry.size} bytes); the directory is a legitimate container header, not a fake header",
+            )
+            container_entry = Some(entry)
+          }
+        }
+    }
+  }
   if signature_offset < 0 {
     if starts_with(view, b"UnityWeb"[:]) ||
       starts_with(view, b"UnityRaw"[:]) ||
@@ -128,7 +186,7 @@ pub fn diagnose(data : Bytes) -> Report {
       verdict: "not-unityfs",
     }
   }
-  if signature_offset > 0 {
+  if signature_offset > 0 && container_entry is None {
     add(
       Warn,
       "FAKE_HEADER_PREFIX",
@@ -136,7 +194,7 @@ pub fn diagnose(data : Bytes) -> Report {
     )
   }
   let header = match
-    (Ok(parse_header(view, signature_offset, file_size)) catch { e => Err(e) }) {
+    (Ok(parse_header(view, signature_offset, bundle_end)) catch { e => Err(e) }) {
     Ok(h) => Some(h)
     Err(e) => {
       add(Error, "HEADER_PARSE", "header parse failed: \{e.message()}")
@@ -154,7 +212,10 @@ pub fn diagnose(data : Bytes) -> Report {
           "format version \{h.format_version} is outside the known 6..9 range",
         )
       }
-      let actual_size = (file_size - signature_offset).to_int64()
+      let actual_size = match container_entry {
+        Some(entry) => entry.size
+        None => (file_size - signature_offset).to_int64()
+      }
       if h.size > actual_size {
         add(
           Error,
@@ -199,11 +260,11 @@ pub fn diagnose(data : Bytes) -> Report {
       }
       let info_start = h.blocks_info_offset
       let info_end = info_start + h.blocks_info_compressed_size.to_int()
-      if info_start < 0 || info_end > file_size {
+      if info_start < 0 || info_end > bundle_end {
         add(
           Error,
           "BLOCKS_INFO_OUT_OF_BOUNDS",
-          "block table range [\{info_start}, \{info_end}) exceeds file size \{file_size}",
+          "block table range [\{info_start}, \{info_end}) exceeds bundle end \{bundle_end}",
         )
       } else {
         let info_bytes = view[info_start:info_end]
@@ -285,11 +346,11 @@ pub fn diagnose(data : Bytes) -> Report {
             } else {
               0L
             })
-          if expected_end > file_size.to_int64() {
+          if expected_end > bundle_end.to_int64() {
             add(
               Error,
               "DATA_TRUNCATED",
-              "blocks need \{expected_end} bytes of file but only \{file_size} are present",
+              "blocks need \{expected_end} bytes but the bundle ends at \{bundle_end}",
             )
           }
         }
@@ -343,7 +404,7 @@ pub fn diagnose(data : Bytes) -> Report {
   }
   let verdict = if has_error {
     "damaged"
-  } else if signature_offset > 0 {
+  } else if signature_offset > 0 && container_entry is None {
     "repairable-fake-header"
   } else if has_warn {
     "ok-with-warnings"

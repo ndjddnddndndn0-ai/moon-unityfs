@@ -22,6 +22,12 @@ pub const MAX_BLOCK_SIZE : Int64 = 67_108_864
 
 pub const MAX_NODES : Int32 = 1_000_000
 
+pub const MAX_WEBDATA_ENTRIES : Int32 = 4096
+
+pub const MAX_WEBDATA_HEADER_SIZE : Int32 = 1_048_576
+
+pub const MAX_WEBDATA_PATH_LENGTH : Int32 = 1024
+
 pub const NODE_FLAG_SERIALIZED : UInt32 = 0x04
 
 pub const PROBE_WINDOW : Int32 = 4096
@@ -40,6 +46,8 @@ pub fn find_bytes(BytesView, BytesView, Int32, Int32) -> Int32
 
 pub fn is_safe_node_path(String) -> Bool
 
+pub fn is_webdata(Bytes) -> Bool
+
 pub fn lz4_decompress(BytesView, Int32) -> Result[Bytes, String]
 
 pub fn lzma_decompress(BytesView, Int32) -> Result[Bytes, String]
@@ -47,6 +55,8 @@ pub fn lzma_decompress(BytesView, Int32) -> Result[Bytes, String]
 pub fn parse_blocks_info(BytesView, format_version? : Int32) -> BlocksInfo raise ParseError
 
 pub fn parse_header(BytesView, Int32, Int32) -> Header raise ParseError
+
+pub fn parse_webdata(Bytes) -> Result[WebDataContainer, String]
 
 pub fn probe(Bytes) -> ProbeReport
 
@@ -242,6 +252,20 @@ pub(all) enum Severity {
   Error
 }
 pub fn Severity::label(Self) -> String
+
+#derive(@debug.Debug)
+pub struct WebDataContainer {
+  header_size : Int32
+  entries : Array[WebDataEntry]
+}
+pub fn WebDataContainer::bundle_entry(Self, Bytes) -> WebDataEntry?
+
+#derive(@debug.Debug)
+pub struct WebDataEntry {
+  path : String
+  offset : Int64
+  size : Int64
+}
 
 // Type aliases
 

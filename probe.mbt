@@ -201,6 +201,16 @@ fn first_block_status(
 pub fn probe(data : Bytes) -> ProbeReport {
   let view = data[:]
   let file_size = data.length()
+  // Inside a UnityWebData container the bundle's bounds are its
+  // directory entry, and the directory is not a fake header.
+  let container_entry : WebDataEntry? = if is_webdata(data) {
+    match parse_webdata(data) {
+      Ok(container) => container.bundle_entry(data)
+      Err(_) => None
+    }
+  } else {
+    None
+  }
   let candidates : Array[CandidateHeader] = []
   let mut search_from = 0
   while true {
@@ -226,7 +236,11 @@ pub fn probe(data : Bytes) -> ProbeReport {
       None => ()
       Some(h) => {
         score += 1
-        if h.size == (file_size - offset).to_int64() {
+        let remaining = match container_entry {
+          Some(entry) if entry.offset.to_int() == offset => entry.size
+          _ => (file_size - offset).to_int64()
+        }
+        if h.size == remaining {
           size_matches = true
           score += 2
         }
@@ -281,8 +295,17 @@ pub fn probe(data : Bytes) -> ProbeReport {
     Ok(h) => Some(h)
     Err(_) => None
   }
-  let slice_verdict = diagnose(data[chosen_offset:].to_owned()).verdict
-  let verdict = if chosen_offset > 0 && slice_verdict == "ok" {
+  let slice_end = match container_entry {
+    Some(entry) if entry.offset.to_int() == chosen_offset =>
+      (entry.offset + entry.size).to_int()
+    _ => file_size
+  }
+  let slice_verdict = diagnose(data[chosen_offset:slice_end].to_owned()).verdict
+  let in_container = match container_entry {
+    Some(entry) => entry.offset.to_int() == chosen_offset
+    None => false
+  }
+  let verdict = if chosen_offset > 0 && !in_container && slice_verdict == "ok" {
     "repairable-fake-header"
   } else {
     slice_verdict

@@ -102,6 +102,11 @@ The parser never panics on malformed input: out-of-bounds reads raise
 | `repairable-fake-header` | Junk bytes precede the signature; `repair` strips them |
 | `damaged` | At least one error finding (truncation, bad ranges, …) |
 | `legacy-format` | UnityWeb / UnityRaw / UnityArchive container |
+
+A UnityWebData container (the WebGL `.data` file) is recognised
+before the fake-header check: its directory is legitimate, the
+embedded bundle is checked within its entry bounds, and `repair`
+refuses to strip the directory.
 | `not-unityfs` | No UnityFS signature found |
 
 ## What is checked
@@ -153,17 +158,20 @@ findings shape the tool:
 
 ## Non-goals
 
-- No asset extraction or deserialization (use AssetStudio/UnityPy
-  after the container checks out)
+- No asset deserialization (`extract` writes raw node payloads
+  only; use AssetStudio/UnityPy after the container checks out)
 - No decryption: UnityCN or custom encryption is detected and
   reported where flags reveal it, never guessed at
-- No LZHAM or zstd decoding: those methods are reported as
-  unsupported, never guessed at
+- Compression scope follows the UnityFS standard (uncompressed,
+  LZMA, LZ4/LZ4HC), all decoded in full. Non-standard extensions
+  seen in custom containers (zstd, LZHAM) are detected and
+  reported with evidence; decoding support for them is tracked
+  in `docs/ROADMAP.md`
 
 ## Development
 
 ```sh
-moon test                      # 46 tests, all fixtures synthetic
+moon test                      # 51 tests, all fixtures synthetic
 python3 tools/make_fixtures.py # regenerate examples/*.bundle
 python3 tools/make_lzma_fixtures.py # regenerate LZMA examples
 ```

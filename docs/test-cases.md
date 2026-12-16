@@ -23,6 +23,7 @@ ranked list and the survey behind it.
 | Unsafe node paths (traversal / absolute / duplicate / empty) | in-code fixtures | path-safety findings; extraction skips unsafe nodes |
 | Corrupt block table / illegal counts | in-code fixtures | parse failure converted to a finding, never a panic |
 | Legacy containers (UnityWeb / UnityRaw / UnityArchive) | in-code fixtures | verdict `legacy-format`, not `not-unityfs` |
+| UnityWebData container (WebGL `.data`, embedded bundle at a directory offset) | in-code fixtures (`webdata_test.mbt`) | verdict from the embedded bundle (`ok`), `WEBDATA_CONTAINER` finding; `repair` refuses to strip the directory; malformed directory is `damaged` |
 | No signature at all | in-code fixture | verdict `not-unityfs` |
 
 ## Not covered yet (known gaps)
@@ -36,12 +37,13 @@ From the field notes, in the order they bite:
 - 40-byte shell and gzip shell unwrapping before signature
   search.
 - Two-segment splices (`objects=0` with a second segment).
-- LZHAM / zstd payloads: reported as unsupported, not decoded.
+- LZHAM / zstd payloads (non-standard extensions): detected and
+  reported with evidence; decoding tracked in `docs/ROADMAP.md`.
 
 Run everything:
 
 ```sh
-moon test                      # 46 tests
+moon test                      # 51 tests
 python3 tools/make_fixtures.py # regenerate examples/*.bundle
 python3 tools/make_lzma_fixtures.py # regenerate LZMA examples
 ```

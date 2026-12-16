@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- UnityWebData container recognition: a WebGL `.data` file
+  (`UnityWebData1.0` directory + embedded `data.unity3d` bundle) is
+  a legitimate container, not a fake header. `diagnose` / `probe` /
+  `scan` now parse the little-endian directory, check the embedded
+  bundle within its entry bounds, and report a `WEBDATA_CONTAINER`
+  finding; a malformed directory is `damaged` (`WEBDATA_PARSE`), a
+  container without a bundle warns. `repair` refuses to strip the
+  directory. On the local reference corpus the one Web bundle moved
+  from `repairable-fake-header` to `ok`
+
 - LZMA support, end to end: pure-MoonBit LZMA1 range-coder decoder
   (`lzma.mbt`, no external library or FFI) for the `.lzma` alone
   stream Unity writes (properties byte + dictionary size +
@@ -10,7 +20,8 @@
   and directory health checks, and LZMA data blocks decode in
   `probe` / `doctor` / `extract` with the same per-block
   flag override/inherit and stored-plain evidence rules as LZ4.
-  LZHAM and zstd remain reported-as-unsupported. Synthetic LZMA
+  Non-standard extensions (LZHAM, zstd) are detected and reported
+  with evidence; decoding is tracked in `docs/ROADMAP.md`. Synthetic LZMA
   fixtures (table, data, mixed flags, inherit, corrupt) in
   `lzma_test.mbt`, regenerable example bundles via
   `tools/make_lzma_fixtures.py`

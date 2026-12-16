@@ -80,7 +80,20 @@ def build_v9():
     return bytes(out)
 
 
-SEEDS = {"v6": build_v6(), "v9": build_v9()}
+def build_webdata():
+    """v6 bundle inside a UnityWebData1.0 container + trailing entry."""
+    bundle = build_v6()
+    meta = b"{}"
+    header_size = 20 + (12 + len("data.unity3d")) + (12 + len("boot.config"))
+    out = bytearray(b"UnityWebData1.0\x00")
+    out += struct.pack("<I", header_size)
+    out += struct.pack("<III", header_size, len(bundle), 12) + b"data.unity3d"
+    out += struct.pack("<III", header_size + len(bundle), len(meta), 11)
+    out += b"boot.config" + bundle + meta
+    return bytes(out)
+
+
+SEEDS = {"v6": build_v6(), "v9": build_v9(), "webdata": build_webdata()}
 
 # (seed, offset, width) fields worth hammering with extreme values.
 # Offsets follow the layouts built above.
@@ -120,6 +133,13 @@ def cases(budget, rng):
             data = bytearray(SEEDS[name])
             data[off:off + width] = v.to_bytes(width, "big", signed=(width == 8))
             yield (f"field {name}@{off}={v}", bytes(data))
+            made += 1
+    # WebData directory fields are little-endian: hammer them too.
+    for off in (16, 20, 24, 28, 44, 48, 52):
+        for v in EXTREMES_4:
+            data = bytearray(SEEDS["webdata"])
+            data[off:off + 4] = v.to_bytes(4, "little")
+            yield (f"webdata-field @{off}={v}", bytes(data))
             made += 1
     # Single-byte flips across header + block table region.
     for name, seed in SEEDS.items():
