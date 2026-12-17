@@ -7,8 +7,8 @@ pub struct BlockHealth {
   offset : Int32
   compressed_size : Int64
   uncompressed_size : Int64
-  /// Effective compression label: the block's own flags override
-  /// the header's, zero bits inherit the header method.
+  /// Compression label from the block's own flag bits; zero
+  /// bits mean stored uncompressed.
   compression : String
   /// "ok", "failed", or "unsupported" (a method this toolkit
   /// reports but does not decode, e.g. LZHAM — a tooling limit,
@@ -46,13 +46,21 @@ pub struct DoctorReport {
 /// with one block there is no distribution to read.
 fn classify_pattern(blocks : Array[BlockHealth]) -> String {
   let total = blocks.length()
+  let mut unsupported = 0
+  for b in blocks {
+    if b.status == "unsupported" {
+      unsupported += 1
+    }
+  }
   let failed : Array[Int32] = []
   for b in blocks {
     if b.status == "failed" {
       failed.push(b.index)
     }
   }
-  if failed.length() == 0 {
+  if failed.length() == 0 && unsupported > 0 {
+    "unsupported"
+  } else if failed.length() == 0 {
     "none"
   } else if failed.length() == total {
     "all"
@@ -69,6 +77,9 @@ fn classify_pattern(blocks : Array[BlockHealth]) -> String {
 fn pattern_interpretation(pattern : String) -> String {
   match pattern {
     "none" => "every checked block decompresses; container data is healthy"
+    "unsupported" =>
+      "no block failed, but some use a compression method this " +
+      "toolkit reports without decoding; those blocks are unverified"
     "first-only" =>
       "only the first block fails: first-block encryption suspect, " +
       "or the data-stream start is miscomputed"
@@ -91,12 +102,26 @@ fn pattern_interpretation(pattern : String) -> String {
 /// counted as damage.
 fn check_block(
   view : BytesView,
-  header : Header,
+  _header : Header,
   index : Int32,
   block : Block,
   offset : Int32,
 ) -> BlockHealth {
-  let comp_method = block.effective_compression(header)
+  let comp_method = block.compression()
+  if block.compressed_size < 0 ||
+    block.compressed_size > view.length().to_int64() ||
+    block.uncompressed_size < 0 ||
+    block.uncompressed_size > MAX_BLOCK_SIZE {
+    return {
+      index,
+      offset,
+      compressed_size: block.compressed_size,
+      uncompressed_size: block.uncompressed_size,
+      compression: comp_method.label(),
+      status: "failed",
+      detail: "block sizes (compressed \{block.compressed_size}, uncompressed \{block.uncompressed_size}) are outside plausible bounds",
+    }
+  }
   let comp_size = block.compressed_size.to_int()
   let base : BlockHealth = {
     index,
@@ -118,32 +143,9 @@ fn check_block(
     }
   }
   let raw = view[offset:offset + comp_size]
-  // Header compression bits describe the block table; a block
-  // with zero flag bits in such a bundle is usually stored plain
-  // even though zero nominally inherits the header method. When
-  // the inherited method fails but the bytes fit uncompressed,
-  // believe the bytes and say so in the detail.
-  if (block.flags & 0x3F) == 0 &&
-    comp_method != None &&
-    comp_size >= block.uncompressed_size.to_int() {
-    let inherited_ok = match
-      decompress_payload(comp_method, raw, block.uncompressed_size.to_int()) {
-      Ok(_) => true
-      Err(_) => false
-    }
-    if !inherited_ok {
-      return {
-        ..base,
-        compression: "none",
-        status: "ok",
-        detail: "stored uncompressed (block flags 0; header method " +
-        "\{comp_method.label()} applies to the block table)",
-      }
-    }
-  }
   match comp_method {
     None =>
-      if comp_size >= block.uncompressed_size.to_int() {
+      if block.compressed_size == block.uncompressed_size {
         { ..base, status: "ok", detail: "stored uncompressed", }
       } else {
         {
@@ -179,40 +181,107 @@ fn check_block(
 /// unreadable the pattern is "unknown" and no block is guessed at.
 pub fn doctor(data : Bytes) -> DoctorReport {
   let report = diagnose(data)
+  fn empty_report(
+    pattern : String,
+    interpretation : String,
+    unsupported : Int32,
+  ) -> DoctorReport {
+    {
+      file_size: data.length(),
+      verdict: report.verdict,
+      blocks: [],
+      ok_count: 0,
+      failed_count: 0,
+      unsupported_count: unsupported,
+      pattern,
+      interpretation,
+    }
+  }
   let header = match report.header {
     Some(h) => h
-    None =>
-      return {
-        file_size: data.length(),
-        verdict: report.verdict,
-        blocks: [],
-        ok_count: 0,
-        failed_count: 0,
-        unsupported_count: 0,
-        pattern: "unknown",
-        interpretation: pattern_interpretation("unknown"),
+    None => {
+      // A gzip shell is named here as in inspect
+      // (`E_GZIP_SHELL`), not folded into a generic
+      // not-unityfs: the next step differs (decompress the
+      // shell first).
+      let mut gzip = false
+      for f in report.findings {
+        if f.code == "GZIP_SHELL" {
+          gzip = true
+        }
       }
+      return empty_report(
+        "unknown",
+        if gzip {
+          "gzip shell (E_GZIP_SHELL): the payload is wrapped in gzip, " +
+          "which this toolkit names but does not unwrap; decompress " +
+          "the shell first — no block could be checked"
+        } else {
+          match report.verdict {
+            "legacy-format" =>
+              "legacy container; UnityFS block checks do not apply"
+            "not-unityfs" =>
+              "not a UnityFS bundle (see inspect findings); no block could be checked"
+            _ => pattern_interpretation("unknown")
+          }
+        },
+        0,
+      )
+    }
   }
   let info = match report.blocks_info {
     Some(i) => i
-    None =>
-      return {
-        file_size: data.length(),
-        verdict: report.verdict,
-        blocks: [],
-        ok_count: 0,
-        failed_count: 0,
-        unsupported_count: 0,
-        pattern: "unknown",
-        interpretation: pattern_interpretation("unknown"),
+    None => {
+      // A block table in a method this toolkit does not decode
+      // is `unsupported` and named, not a generic unknown.
+      let comp_method = header.blocks_info_compression()
+      match comp_method {
+        Lzham | Zstd | Unknown(_) => {
+          let name = match comp_method {
+            Unknown(n) => "unknown compression \{n}"
+            _ => comp_method.label()
+          }
+          return empty_report(
+            "unsupported",
+            "block table uses \{name} compression, which this toolkit reports without decoding; no block could be checked",
+            1,
+          )
+        }
+        _ =>
+          return empty_report("unknown", pattern_interpretation("unknown"), 0)
       }
+    }
   }
   let view = data[:]
   let data_start = data_start_of(header)
   let blocks : Array[BlockHealth] = []
+  let mut expanded : Int64 = 0
+  let mut cap_hit = false
   for index, block in info.blocks {
     let pos = block_file_offset(data_start, block, view.length())
-    blocks.push(check_block(view, header, index, block, pos))
+    if !cap_hit &&
+      block.uncompressed_size > 0 &&
+      expanded + block.uncompressed_size > MAX_TOTAL_UNCOMPRESSED_SIZE {
+      cap_hit = true
+    }
+    if cap_hit {
+      // Total-expansion cap: report the remaining blocks as not
+      // decompressed instead of expanding without bound.
+      blocks.push({
+        index,
+        offset: pos,
+        compressed_size: block.compressed_size,
+        uncompressed_size: block.uncompressed_size,
+        compression: block.compression().label(),
+        status: "failed",
+        detail: "not decompressed: total expansion would exceed the \{MAX_TOTAL_UNCOMPRESSED_SIZE}-byte (512 MiB) doctor cap",
+      })
+    } else {
+      if block.uncompressed_size > 0 {
+        expanded += block.uncompressed_size
+      }
+      blocks.push(check_block(view, header, index, block, pos))
+    }
   }
   let mut ok_count = 0
   let mut failed_count = 0
@@ -229,6 +298,20 @@ pub fn doctor(data : Bytes) -> DoctorReport {
   } else {
     classify_pattern(blocks)
   }
+  let mut interpretation = if blocks.length() == 0 {
+    "block table lists no data blocks; nothing to check"
+  } else {
+    pattern_interpretation(pattern)
+  }
+  if cap_hit {
+    interpretation = interpretation +
+      "; expansion stopped at the 512 MiB doctor cap"
+  }
+  if report.verdict != "ok" && pattern == "none" {
+    // Healthy blocks do not override structural findings.
+    interpretation = interpretation +
+      "; structural verdict is \{report.verdict} — see inspect findings"
+  }
   {
     file_size: data.length(),
     verdict: report.verdict,
@@ -237,7 +320,7 @@ pub fn doctor(data : Bytes) -> DoctorReport {
     failed_count,
     unsupported_count,
     pattern,
-    interpretation: pattern_interpretation(pattern),
+    interpretation,
   }
 }
 

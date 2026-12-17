@@ -271,8 +271,8 @@ fn plain_blocks_info(
 ///|
 test "lzma block table: diagnose, probe, doctor, extract" {
   // Block table LZMA-compressed (91 -> 62 bytes); the single data
-  // block is stored plain with zero flag bits under the LZMA
-  // header, exercising the stored-plain evidence rule.
+  // block is stored plain with zero flag bits (header bits
+  // describe the table only).
   let stored_info = unhex(
     "5d00008000ffffffffffffffff000066da67903460ab4c1c6a92f26dc72e1b29336458663a8787968944877ceab3052bececab8a6421e0dbffffeaa7e000",
   )
@@ -346,21 +346,27 @@ test "lzma mixed flags: lzma + lz4 + plain blocks, lzma table" {
 }
 
 ///|
-test "lzma inherited: zero block flags decode as header lzma" {
+test "zero block flags are uncompressed even under lzma header" {
   let comp_payload = unhex(
     "5d00008000ffffffffffffffff002a1a08a2032566f14b78c5a205ff2ee6d9d2201aad34f8e21de84136fadc0669bb3ce410342709ebb366e3ed3798ed92add52745081ad5b9bdffffed380000",
   )
   let stored_info = unhex(
     "5d00008000ffffffffffffffff000066da67903460ad70bee4c8ff11073982735fa1f617112678f9a115aff8e8639a625667f899e93dfcc103ffffef8b4000",
   )
+  // The block table is LZMA (header 0x41) but the data block's
+  // own flag bits are zero, so its bytes are stored uncompressed
+  // by definition. They happen to be an LZMA stream shorter than
+  // the declared uncompressed size, which is inconsistent for a
+  // plain block: doctor reports it failed as "none" and extract
+  // refuses, instead of inheriting the header method and
+  // silently transforming the payload.
   let bundle = build_lzma_bundle(0x41, stored_info, 91, [comp_payload])
-  assert_eq(@moon-unityfs.diagnose(bundle).verdict, "ok")
   let doc = @moon-unityfs.doctor(bundle)
-  assert_eq(doc.blocks[0].compression, "lzma")
-  assert_eq(doc.blocks[0].status, "ok")
+  assert_eq(doc.blocks[0].compression, "none")
+  assert_eq(doc.blocks[0].status, "failed")
   match @moon-unityfs.extract_nodes(bundle) {
-    Ok(nodes) => assert_eq(nodes[0].data, lzma_payload())
-    Err(msg) => fail("extract failed: \{msg}")
+    Ok(_) => fail("zero-flag short block extracted")
+    Err(_) => ()
   }
 }
 

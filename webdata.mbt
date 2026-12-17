@@ -92,15 +92,16 @@ pub fn parse_webdata(data : Bytes) -> Result[WebDataContainer, String] {
     if path_len > (header_size - pos).to_int64() {
       return Err("entry path overruns header size at \{pos}")
     }
-    let buf = StringBuilder()
     for i in 0..<path_len.to_int() {
       let b = view[pos + i].to_int()
-      if b < 0x20 || b >= 0x7F {
+      if b < 0x20 || b == 0x7F {
         return Err("entry path contains non-printable byte \{b}")
       }
-      buf.write_char(b.unsafe_to_char())
     }
-    let path = buf.to_string()
+    let path = match decode_utf8(view, pos, path_len.to_int()) {
+      Some(s) => s
+      None => return Err("entry path is not valid UTF-8")
+    }
     pos += path_len.to_int()
     if offset < header_size64 {
       return Err(
@@ -112,6 +113,11 @@ pub fn parse_webdata(data : Bytes) -> Result[WebDataContainer, String] {
       return Err(
         "entry '\{path}' range [\{offset}, \{offset + size}) exceeds file size \{view.length()}",
       )
+    }
+    for other in entries {
+      if offset < other.offset + other.size && other.offset < offset + size {
+        return Err("entry '\{path}' overlaps entry '\{other.path}'")
+      }
     }
     entries.push({ path, offset, size, })
     if entries.length() > MAX_WEBDATA_ENTRIES {

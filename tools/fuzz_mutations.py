@@ -17,6 +17,7 @@ every case behaved; failures are printed with their mutation recipe
 so they can be reproduced from the fixed RNG seed.
 """
 
+import json
 import os
 import random
 import struct
@@ -33,7 +34,9 @@ VERDICTS = {
     "legacy-format",
     "not-unityfs",
 }
-PATTERNS = {"none", "first-only", "last-only", "all", "scattered", "unknown"}
+PATTERNS = {"none", "first-only", "last-only", "all", "scattered", "unknown", "unsupported"}
+# Stable-code prefixes; E_UNKNOWN means a finding escaped the registry.
+CODE_PREFIXES = ("E_", "I_", "OK_")
 
 
 def align16(n):
@@ -182,6 +185,22 @@ def run_case(binary, recipe, data, deep):
         if verdict not in VERDICTS:
             return f"{recipe}: illegal verdict {verdict!r}"
         if deep:
+            proc = subprocess.run(
+                [binary, "inspect", path, "--json"],
+                capture_output=True, text=True, timeout=10,
+            )
+            if proc.returncode not in (0, 1):
+                return f"{recipe}: inspect exit {proc.returncode}"
+            try:
+                findings = json.loads(proc.stdout)["findings"]
+            except (ValueError, KeyError, TypeError):
+                return f"{recipe}: inspect JSON unparsable"
+            for finding in findings:
+                code = finding.get("error_code", "")
+                if code == "E_UNKNOWN" or not code.startswith(CODE_PREFIXES):
+                    return f"{recipe}: unregistered error_code {code!r}"
+                if finding.get("severity") in ("warn", "error") and not code.startswith("E_"):
+                    return f"{recipe}: warn/error code {code!r} lacks E_ prefix"
             proc = subprocess.run(
                 [binary, "doctor", path],
                 capture_output=True, text=True, timeout=10,

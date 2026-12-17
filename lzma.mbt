@@ -25,9 +25,14 @@ pub fn lzma_decompress(
   if expected_size < 0 {
     return Err("negative expected size")
   }
-  if expected_size == 0 {
+  if expected_size == 0 && src.length() == 0 {
     return Ok(Bytes::from_array([]))
   }
+  // A non-empty stream with zero expected output is the valid
+  // empty stream writers emit for a zero-size block (properties +
+  // dictionary size, optionally the alone size field, then an
+  // end-marker symbol); `run` decodes and checks that marker
+  // instead of rejecting the stream for carrying bytes.
   if src.length() < 5 {
     return Err("lzma stream shorter than its 5-byte properties header")
   }
@@ -276,6 +281,47 @@ fn LzmaDecoder::run(
   let mut rep3 : Int64 = 0
   let pos_mask = (1 << self.pb) - 1
   let lit_pos_mask = (1 << self.lp) - 1
+  if expected_size == 0 {
+    // Empty stream: the first symbol must be the end marker (a
+    // match whose distance is the all-ones marker). Anything
+    // else — a literal, a repeat, a real match — encodes output
+    // the container says does not exist.
+    if self.bit(LZMA_IS_MATCH) == 0 {
+      return Err("lzma stream declares zero output but encodes a literal")
+    }
+    if self.bit(LZMA_IS_REP) == 1 {
+      return Err("lzma stream declares zero output but encodes a repeat match")
+    }
+    let len = self.length(LZMA_LEN_CODER, 0) + 2
+    let len_state = Int32::min(len - 2, 3)
+    let pos_slot = self.bittree(LZMA_POS_SLOT + len_state * 64, 6)
+    let mut rep : Int64 = pos_slot.to_int64()
+    if pos_slot >= 4 {
+      let num_direct = (pos_slot >> 1) - 1
+      rep = (2 | (pos_slot & 1)).to_int64() << num_direct
+      if pos_slot >= 14 {
+        rep += self.direct_bits(num_direct - 4) << 4
+        rep += self.reverse_bittree(LZMA_ALIGN, 4).to_int64()
+      } else {
+        rep += self
+          .reverse_bittree(
+            LZMA_SPEC_POS + (rep - pos_slot.to_int64()).to_int() - 1,
+            num_direct,
+          )
+          .to_int64()
+      }
+    }
+    if rep != 4294967295L {
+      return Err("lzma stream declares zero output but encodes a match")
+    }
+    let unread = self.data.length() - self.pos
+    if unread > 10 {
+      return Err(
+        "lzma stream ends \{unread} bytes before its declared compressed size",
+      )
+    }
+    return Ok(Bytes::from_array([]))
+  }
   while out.length() < expected_size {
     if self.exhausted {
       return Err(
@@ -405,6 +451,18 @@ fn LzmaDecoder::run(
         out.push(out[out.length() - dist])
       }
     }
+  }
+  // The range coder may leave flush/end-marker bytes unread
+  // (observed up to 6 on encoder-produced streams), but a long
+  // tail means the declared compressed size carries bytes
+  // the stream never used — damage or appended garbage, reported
+  // instead of silently accepted (LZ4 blocks already reject
+  // trailing bytes outright).
+  let unread = self.data.length() - self.pos
+  if unread > 10 {
+    return Err(
+      "lzma stream ends \{unread} bytes before its declared compressed size",
+    )
   }
   Ok(Bytes::from_array(out))
 }

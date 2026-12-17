@@ -83,7 +83,7 @@ pub fn Report::to_json(self : Report) -> String {
           buf.write_string(", ")
         }
         buf.write_string(
-          "{\"uncompressed_size\": \{b.uncompressed_size}, \"compressed_size\": \{b.compressed_size}, \"offset\": \{b.offset}, \"compression\": \"\{b.compression().label()}\"}",
+          "{\"uncompressed_size\": \{b.uncompressed_size}, \"compressed_size\": \{b.compressed_size}, \"offset\": \{b.offset}, \"flags\": \{b.flags}, \"compression\": \"\{b.compression().label()}\"}",
         )
       }
       buf.write_string("],\n")
@@ -93,7 +93,7 @@ pub fn Report::to_json(self : Report) -> String {
           buf.write_string(", ")
         }
         buf.write_string(
-          "{\"path\": \"\{json_escape(node.path)}\", \"offset\": \{node.offset}, \"size\": \{node.size}, \"serialized\": \{node.is_serialized()}}",
+          "{\"path\": \"\{json_escape(node.path)}\", \"offset\": \{node.offset}, \"size\": \{node.size}, \"flags\": \{node.flags}, \"serialized\": \{node.is_serialized()}}",
         )
       }
       buf.write_string("]\n")
@@ -106,7 +106,7 @@ pub fn Report::to_json(self : Report) -> String {
       buf.write_string(", ")
     }
     buf.write_string(
-      "{\"severity\": \"\{f.severity.label()}\", \"code\": \"\{json_escape(f.code)}\", \"message\": \"\{json_escape(f.message)}\"}",
+      "{\"severity\": \"\{f.severity.label()}\", \"code\": \"\{json_escape(f.code)}\", \"error_code\": \"\{json_escape(f.error_code)}\", \"message\": \"\{json_escape(f.message)}\"}",
     )
   }
   buf.write_string("]\n")
@@ -148,7 +148,9 @@ pub fn Report::to_text(self : Report) -> String {
   }
   buf.write_string("findings:\n")
   for f in self.findings {
-    buf.write_string("  [\{f.severity.label()}] \{f.code}: \{f.message}\n")
+    buf.write_string(
+      "  [\{f.severity.label()}] \{f.error_code} (\{f.code}): \{f.message}\n",
+    )
   }
   buf.to_string()
 }

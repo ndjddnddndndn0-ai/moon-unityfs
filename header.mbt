@@ -8,6 +8,7 @@ pub(all) enum Compression {
   Lz4
   Lz4hc
   Lzham
+  Zstd
   Unknown(UInt32)
 }
 
@@ -19,6 +20,7 @@ pub fn Compression::from_bits(bits : UInt32) -> Compression {
     2 => Lz4
     3 => Lz4hc
     4 => Lzham
+    5 => Zstd
     other => Unknown(other)
   }
 }
@@ -31,6 +33,7 @@ pub fn Compression::label(self : Compression) -> String {
     Lz4 => "lz4"
     Lz4hc => "lz4hc"
     Lzham => "lzham"
+    Zstd => "zstd"
     Unknown(n) => "unknown(\{n})"
   }
 }
@@ -71,6 +74,12 @@ pub struct Header {
   header_end : Int32
   /// Offset of the (compressed) block table.
   blocks_info_offset : Int32
+  /// Offset of the bundle start (signature) in the input. All
+  /// 16-byte alignment is relative to this, never to the file
+  /// start: a fake-header prefix or a UnityWebData entry shifts
+  /// the bundle, and the padding the writer emitted is relative
+  /// to the bundle stream.
+  base : Int32
 }
 
 ///|
@@ -86,6 +95,41 @@ pub fn Header::blocks_info_at_end(self : Header) -> Bool {
 ///|
 fn align16(n : Int32) -> Int32 {
   (n + 15) / 16 * 16
+}
+
+///|
+/// Align an absolute offset to 16 bytes relative to the bundle
+/// start `base`.
+fn align16_from(base : Int32, n : Int32) -> Int32 {
+  base + align16(n - base)
+}
+
+///|
+/// Whether flag 0x200 means "16-byte padding before block data"
+/// for this header. Engines from 2020.3.34 / 2021.3.2 / 2022.1.1
+/// write it as BlockInfoNeedPaddingAtStart; older engines used
+/// the bit as an encryption marker and wrote no padding, so
+/// shifting the data start for them would misread every block.
+/// Unparseable (scrubbed) versions are treated as old: no shift,
+/// and diagnose reports the ambiguity.
+fn padding_flag_applies(h : Header) -> Bool {
+  if (h.flags & FLAG_BLOCK_INFO_PADDING) == 0U {
+    return false
+  }
+  let (major, minor, patch) = parse_engine_version(h.unity_version)
+  if major == 0 {
+    return false
+  }
+  if major != 2020 && major != 2021 && major != 2022 {
+    return major > 2022
+  }
+  if major == 2020 {
+    return minor > 3 || (minor == 3 && patch >= 34)
+  }
+  if major == 2021 {
+    return minor > 3 || (minor == 3 && patch >= 2)
+  }
+  minor > 1 || (minor == 1 && patch >= 1)
 }
 
 ///|
@@ -161,7 +205,7 @@ pub fn parse_header(
       format_version.reinterpret_as_int(),
       unity_version,
     ) {
-    align16(header_end)
+    align16_from(base, header_end)
   } else {
     header_end
   }
@@ -176,5 +220,6 @@ pub fn parse_header(
     size_field_offset,
     header_end,
     blocks_info_offset,
+    base,
   }
 }

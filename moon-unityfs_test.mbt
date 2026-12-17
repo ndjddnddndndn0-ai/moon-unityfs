@@ -227,7 +227,8 @@ test "non-unityfs input" {
 ///|
 test "lz4 match-copy vector" {
   // Token 0x40: 4 literals "ABCD", offset 4, match length 4 -> ABCDABCD.
-  let src : Bytes = b"\x40ABCD\x04\x00\x00"
+  // Exact consumption: no trailing endmark token after the match.
+  let src : Bytes = b"\x40ABCD\x04\x00"
   match @moon-unityfs.lz4_decompress(src[:], 8) {
     Ok(out) => assert_eq(out, b"ABCDABCD")
     Err(_) => assert_true(false)

@@ -28,7 +28,7 @@ moon build --target native cmd/main
 Inspect a bundle:
 
 ```sh
-_build/native/debug/build/cmd/main/main.exe inspect game.bundle
+_build/native/debug/build/cmd/main/main.exe inspect examples/healthy.bundle
 ```
 
 ```
@@ -42,40 +42,77 @@ nodes: 2 file(s)
   CAB-0123456789abcdef0123456789abcdef  offset=0 size=14 [serialized]
   CAB-0123456789abcdef0123456789abcdef.resS  offset=14 size=8
 findings:
-  [ok] STRUCTURE_OK: header, block table and directory checks passed
+  [ok] OK_STRUCTURE (STRUCTURE_OK): header, block table and directory checks passed
 ```
 
 Machine-readable output and script-friendly verdicts:
 
 ```sh
-moon-unityfs inspect game.bundle --json
-moon-unityfs probe game.bundle          # candidate headers + health sheet
-moon-unityfs probe game.bundle --json
-moon-unityfs verify game.bundle        # prints only the verdict
-moon-unityfs scan bundles/             # batch survey + histogram
-moon-unityfs scan bundles/ --jsonl     # one JSON object per file
-moon-unityfs doctor game.bundle        # per-block health + failure pattern
-moon-unityfs doctor game.bundle --json
+BIN=_build/native/debug/build/cmd/main/main.exe
+$BIN inspect examples/healthy.bundle --json
+$BIN probe examples/healthy.bundle          # candidate headers + health sheet
+$BIN probe examples/healthy.bundle --json
+$BIN verify examples/healthy.bundle        # prints only the verdict
+$BIN scan examples/                         # batch survey + histogram
+$BIN scan examples/ --jsonl                 # one JSON object per file
+$BIN doctor examples/healthy.bundle        # per-block health + failure pattern
+$BIN doctor examples/healthy.bundle --json
 ```
 
 Extract node payloads (uncompressed, LZ4 and LZMA blocks; damaged
-bundles are refused, unsafe paths are skipped):
+bundles are refused, as are trailing bytes beyond 16-byte tail
+padding and two-segment splices, so a first segment is never
+written while a second is silently dropped; unsafe, duplicate,
+symlink-escaping, hardlink or non-regular (FIFO/device) targets
+make the command exit non-zero instead of silently writing a
+subset — an unsafe node never blocks a later safe node of the
+same normalised name, and a node that would overwrite the input
+bundle itself is refused; the output directory's parent chain
+is created; extraction streams block by block, so peak memory
+is about one decompressed block plus per-node write buffers,
+not the whole expanded stream):
 
 ```sh
-moon-unityfs extract game.bundle out/
+$BIN extract examples/healthy.bundle out/
 # wrote out/CAB-0123456789abcdef0123456789abcdef (14 bytes)
+# wrote out/CAB-0123456789abcdef0123456789abcdef.resS (8 bytes)
 ```
 
-Repair a fake-header bundle (writes a new file, never edits in place):
+Repair a fake-header bundle (writes a new file, never edits in
+place; a pre-placed symlink/hardlink/FIFO output is refused
+rather than written through, and a repaired bundle that still
+carries warnings exits `1` with the output written):
 
 ```sh
-moon-unityfs repair game.bundle game.fixed.bundle
+$BIN repair examples/fake-header.bundle game.fixed.bundle
 # - stripped 8 fake-header prefix bytes
 # verdict after repair: ok
 ```
 
-Exit codes: `0` healthy or repaired to healthy, `1` error findings
-remain, `2` usage or I/O error.
+Exit codes: `0` the command's checks passed, `1` findings
+remain, `2` usage or I/O error (unknown flags and surplus
+arguments are usage errors; `--help` exits `0` only in its
+exact forms — alone or right after a command — and `--`
+separates operands that start with dashes, e.g.
+`verify -- --weird.bundle`).
+`inspect`/`verify`/`probe` exit `1` for every non-`ok` verdict
+(`ok-with-warnings`, `repairable-fake-header`, `legacy-format`,
+`damaged`, `not-unityfs`). `doctor` additionally decompresses
+every block and exits `1` on failed or unsupported blocks, an
+unknown pattern, or a `damaged`/`not-unityfs`/`legacy-format`
+verdict, so a structurally `ok` bundle with an undecodable
+block still fails `doctor`. `scan` is a survey and exits `0`
+when the survey itself completed; skipped entries (non-regular
+files, symlinked directories, non-UTF-8 names) are reported on
+stderr so `--jsonl` stdout stays pure JSONL.
+
+Limits: input files under 2 GiB (exactly 2 GiB and larger are
+refused by name); `doctor`/`extract` expand at most 512 MiB of
+block data in total and refuse or stop gracefully beyond that
+(streaming extract keeps peak memory at about one block, so a
+bundle at the cap extracts under a 1 GiB address-space limit);
+candidate header scoring examines at most 1024 signatures in
+the first 1 MiB and reports explicitly when that limit is hit.
 
 ## Library use
 
@@ -99,27 +136,41 @@ The parser never panics on malformed input: out-of-bounds reads raise
 |---|---|
 | `ok` | Header, block table and directory checks passed |
 | `ok-with-warnings` | Readable, with non-fatal findings |
-| `repairable-fake-header` | Junk bytes precede the signature; `repair` strips them |
-| `damaged` | At least one error finding (truncation, bad ranges, …) |
+| `repairable-fake-header` | Junk bytes precede the signature and `repair` can strip them (no splice, no trailing bytes) |
+| `damaged` | At least one error finding (truncation, bad ranges, splice, …) |
 | `legacy-format` | UnityWeb / UnityRaw / UnityArchive container |
+| `not-unityfs` | No UnityFS signature found |
 
 A UnityWebData container (the WebGL `.data` file) is recognised
 before the fake-header check: its directory is legitimate, the
 embedded bundle is checked within its entry bounds, and `repair`
 refuses to strip the directory.
-| `not-unityfs` | No UnityFS signature found |
 
 ## What is checked
 
-- Signature location, including fake-header prefixes (junk bytes
-  before the real signature, a common obfuscation in shipped games)
+- Signature location by candidate scoring, shared by every
+  command: decoy signatures in a fake header lose to the real
+  header, a second plausible header outside the chosen bundle's
+  block-data region is a splice (`damaged`, extract/repair
+  refuse), and a plausible signature inside the data region is a
+  nested bundle in a node payload, not a segment. Legacy
+  signatures need their NUL terminator and win over any embedded
+  `UnityFS`; a gzip shell is named (`E_GZIP_SHELL`) and refused,
+  never read as a fake header — unwrapping it is tracked in
+  `docs/ROADMAP.md`, not implemented
 - Header fields: format version, player/engine versions, declared
   size vs. actual size, block-table sizes, compression method
 - Header alignment rules (format v7+ / engine 2019.4.15+ align the
   block table to 16 bytes) and end-placed block tables (flag `0x80`)
-- Block-table placement from header flags, never guessed: `0x40`
-  combined info directly after the header, `0x80` block table at
-  the end of file, `0x200` data stream aligned to 16 bytes. The
+- Block-table placement from header flags, never guessed: `0x80`
+  puts the block table at the end of file (its absence means
+  head-placed; `0x40` only marks blocks+directory combined and
+  does not decide placement), `0x200` aligns the data stream to
+  16 bytes on engines from 2020.3.34/2021.3.2/2022.1.1 (older
+  engines used the bit as an encryption marker, so it is
+  version-gated and reported, never blindly applied). All
+  alignment is relative to the bundle start, so fake-header
+  prefixes and UnityWebData entry offsets cannot shift it. The
   data-stream start is computed from the actual block-table size,
   not a constant — in real batches it lands anywhere from 129
   (unaligned) to 816 depending on block count
@@ -127,12 +178,45 @@ refuses to strip the directory.
   LZ4/LZ4HC and LZMA (compression type 1), all decoded by
   pure-MoonBit decoders included in this package — LZMA block
   tables and LZMA data blocks get the same block-table and
-  directory health checks as every other method. Per-block flag
-  bits override the header method; zero bits inherit it
+  directory health checks as every other method. Each data
+  block is decoded by its own flag bits only: zero bits mean
+  stored uncompressed, and the header bits (which describe the
+  block table) are never inherited, so a plain payload that
+  happens to decode as the header method is returned raw
+- Format versions 6–9: v9 block entries carry an explicit data
+  offset per block (16-byte aligned, padding between blocks);
+  block data is located by that offset, not by assuming
+  contiguous packing
 - Block sanity: counts, sizes, per-block compression, total data fit
 - Directory sanity: node ranges inside the data stream, duplicate
-  paths, empty paths, traversal/absolute paths
-- Encryption-related header flags, reported as information
+  paths (normalised: `./a.txt` duplicates `a.txt`), file/directory
+  prefix conflicts, empty paths, and unsafe paths by the same rule
+  `extract` enforces (drive letters, backslashes, colons,
+  empty/`.`/`..` segments; `.../x` and `a..b` are ordinary names).
+  Unknown node flag bits warn, and JSON reports carry node flags.
+  Duplicate/conflict detection is sort-based, so a 100k-node
+  directory verifies in about a second (roughly 1.3 s
+  measured, debug build)
+- Encryption-related header flags, reported as information;
+  illegal compression bits are an error, and with a declared-size
+  mismatch they read as a half-encrypted header. A declared size
+  that is non-positive or smaller than the header itself is
+  `damaged` (`E_DECLARED_SIZE`); `extract` refuses it and
+  `repair` will not legitimise it by patching
+- Compression by name in every report: a zstd/LZHAM/unknown
+  block table or data block is named in `inspect`, `probe`
+  (`first_block`/`unsupported_blocks`/`error_codes`), `doctor`
+  (pattern `unsupported`), `scan` (`unsupported_compression`)
+  and the `extract`/`repair` refusals, not a generic
+  unreadable-table error; a gzip shell is named `E_GZIP_SHELL`
+  in `probe` and `doctor` too. A block table that decompresses
+  but does not parse is `E_BLOCKS_INFO_PARSE`, distinct from
+  one that does not decompress (`E_BLOCKS_INFO_UNREADABLE`)
+- 46 stable error codes on every finding (`E_MAGIC`,
+  `E_FILESIZE_MISMATCH`, `E_FLAGS_INVALID`, `E_BLOCK_SUM`,
+  `E_NODE_OOB`, `E_TRUNCATED`, `E_ENCRYPTED_HEADER`, …) in text
+  and JSON reports and `scan` output, so batch tooling branches
+  on causes instead of message text
 
 ## Why this exists
 
@@ -147,9 +231,11 @@ findings shape the tool:
   instead of one "encrypted or corrupted" verdict.
 - The commonest "won't open" causes are fake headers pushing the
   real header backwards (1–78 byte prefixes, 40-byte shells,
-  gzip, two-segment splices) and half-encrypted headers whose
+  gzip shells — named and refused today, unwrapping tracked —
+  and two-segment splices) and half-encrypted headers whose
   fields were replaced. They look alike; the checks that
-  separate them (`fileSize` consistency, `flags & 0x3F <= 3`,
+  separate them (`fileSize` consistency, `flags & 0x3F <= 5`
+  (0–3 standard, 4–5 known extensions, above that illegal),
   block-size sums) run before any extraction is attempted.
 - Block-table placement and data-stream alignment vary per
   bundle (`0x40`/`0x80`/`0x200` flags; data start measured from
@@ -163,21 +249,32 @@ findings shape the tool:
 - No decryption: UnityCN or custom encryption is detected and
   reported where flags reveal it, never guessed at
 - Compression scope follows the UnityFS standard (uncompressed,
-  LZMA, LZ4/LZ4HC), all decoded in full. Non-standard extensions
-  seen in custom containers (zstd, LZHAM) are detected and
-  reported with evidence; decoding support for them is tracked
-  in `docs/ROADMAP.md`
+  LZMA, LZ4/LZ4HC), all decoded in full. The known extensions
+  LZHAM (type 4) and zstd (type 5) are named in every report,
+  flagged as unsupported findings, and refused by `extract`
+  rather than misread; decoding them is tracked in
+  `docs/ROADMAP.md`
 
 ## Development
 
 ```sh
-moon test                      # 51 tests, all fixtures synthetic
+moon test                      # 92 tests, all fixtures synthetic
+python3 tools/cli_checks.py    # CLI args/exit codes/scan/extract safety
 python3 tools/make_fixtures.py # regenerate examples/*.bundle
 python3 tools/make_lzma_fixtures.py # regenerate LZMA examples
 ```
 
-All test fixtures are generated in code (`moon-unityfs_test.mbt` and
-`tools/make_fixtures.py`); no game assets are needed or included.
+All test fixtures are generated in code (the `*_test.mbt` files
+and `tools/make_fixtures.py` / `tools/make_lzma_fixtures.py`); no
+game assets are needed or included. A mutation harness
+(`tools/fuzz_mutations.py`, 6,000 cases: random bytes, per-length
+truncation, field extremes, fake-header prefixes, block-table
+flips) asserts no panics, no timeouts, legal verdicts and stable
+error codes. Against a local corpus of official test bundles
+(50 UnityFS files, counted only, never redistributed): 48 `ok`,
+2 `ok-with-warnings` (one zstd-extension block reported
+unsupported, trailing tail padding), 0 `damaged`; a second
+2-file sample set is 2/2 `ok`.
 
 ## License
 

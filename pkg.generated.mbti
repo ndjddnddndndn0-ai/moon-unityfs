@@ -20,7 +20,11 @@ pub const MAX_BLOCKS_INFO_SIZE : Int64 = 67_108_864
 
 pub const MAX_BLOCK_SIZE : Int64 = 67_108_864
 
+pub const MAX_CANDIDATE_HEADERS : Int32 = 1024
+
 pub const MAX_NODES : Int32 = 1_000_000
+
+pub const MAX_TOTAL_UNCOMPRESSED_SIZE : Int64 = 536_870_912
 
 pub const MAX_WEBDATA_ENTRIES : Int32 = 4096
 
@@ -30,9 +34,13 @@ pub const MAX_WEBDATA_PATH_LENGTH : Int32 = 1024
 
 pub const NODE_FLAG_SERIALIZED : UInt32 = 0x04
 
-pub const PROBE_WINDOW : Int32 = 4096
+pub const PROBE_WINDOW : Int32 = 1_048_576
 
 pub const SIGNATURE_SEARCH_LIMIT : Int32 = 1_048_576
+
+pub fn all_finding_codes() -> Array[(String, String)]
+
+pub fn decode_utf8(BytesView, Int32, Int32) -> String?
 
 pub fn decompress_payload(Compression, BytesView, Int32) -> Result[Bytes, String]
 
@@ -40,7 +48,11 @@ pub fn diagnose(Bytes) -> Report
 
 pub fn doctor(Bytes) -> DoctorReport
 
+pub fn duplicate_path_flags(Array[String]) -> Array[Bool]
+
 pub fn extract_nodes(Bytes) -> Result[Array[ExtractedNode], String]
+
+pub fn extract_stream(Bytes, (Array[Node]) -> Bool, (Int32, BytesView) -> Unit) -> Result[Unit, String]
 
 pub fn find_bytes(BytesView, BytesView, Int32, Int32) -> Int32
 
@@ -51,6 +63,8 @@ pub fn is_webdata(Bytes) -> Bool
 pub fn lz4_decompress(BytesView, Int32) -> Result[Bytes, String]
 
 pub fn lzma_decompress(BytesView, Int32) -> Result[Bytes, String]
+
+pub fn normalized_node_path(String) -> String
 
 pub fn parse_blocks_info(BytesView, format_version? : Int32) -> BlocksInfo raise ParseError
 
@@ -63,6 +77,8 @@ pub fn probe(Bytes) -> ProbeReport
 pub fn repair(Bytes) -> Result[RepairResult, String]
 
 pub fn scan_summary(Bytes) -> ScanSummary
+
+pub fn stable_error_code(String) -> String
 
 // Errors
 pub(all) suberror ParseError {
@@ -122,6 +138,7 @@ pub(all) enum Compression {
   Lz4
   Lz4hc
   Lzham
+  Zstd
   Unknown(UInt32)
 }
 pub fn Compression::from_bits(UInt32) -> Self
@@ -152,6 +169,7 @@ pub struct ExtractedNode {
 pub struct Finding {
   severity : Severity
   code : String
+  error_code : String
   message : String
 }
 
@@ -167,6 +185,7 @@ pub struct Header {
   size_field_offset : Int32
   header_end : Int32
   blocks_info_offset : Int32
+  base : Int32
 }
 pub fn Header::blocks_info_at_end(Self) -> Bool
 pub fn Header::blocks_info_compression(Self) -> Compression
@@ -193,6 +212,10 @@ pub struct ProbeReport {
   block_sum_ok : Bool
   first_block : String
   verdict : String
+  candidates_truncated : Bool
+  splice_offsets : Array[Int32]
+  error_codes : Array[String]
+  unsupported_blocks : Array[String]
 }
 pub fn ProbeReport::to_json(Self) -> String
 pub fn ProbeReport::to_text(Self) -> String
@@ -218,6 +241,7 @@ pub struct RepairResult {
   data : Bytes
   actions : Array[String]
   verdict : String
+  findings : Array[Finding]
 }
 
 #derive(@debug.Debug)
@@ -229,6 +253,7 @@ pub struct Report {
   findings : Array[Finding]
   verdict : String
 }
+pub fn Report::error_codes(Self) -> Array[String]
 pub fn Report::has_errors(Self) -> Bool
 pub fn Report::to_json(Self) -> String
 pub fn Report::to_text(Self) -> String
@@ -240,6 +265,8 @@ pub struct ScanSummary {
   signature_offset : Int32
   compression : String
   block_info : String
+  error_codes : Array[String]
+  unsupported_compression : Array[String]
 }
 pub fn ScanSummary::to_json_line(Self, String) -> String
 pub fn ScanSummary::to_text_line(Self, String) -> String

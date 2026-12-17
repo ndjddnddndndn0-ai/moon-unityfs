@@ -53,14 +53,16 @@ this sample only.
   in the wild; cross-project *estimate*: LZ4/LZ4HC 80–90%,
   LZMA 5–15%, uncompressed under 5%.
 - Placement flags are the easiest to read backwards: `0x40` =
-  block table combined, directly after the header; `0x80` =
-  block table at the end of file; `0x200` = data stream aligned
-  to 16 bytes. Decide from the flags, never by searching for
+  blocks+directory combined (does not decide placement);
+  `0x80` = block table at the end of file (absence = head-placed);
+  `0x200` = data stream aligned to 16 bytes on engines from
+  2020.3.34/2021.3.2/2022.1.1, an encryption marker on older ones. Decide from the flags, never by searching for
   compression magic (LZ4 blocks have no stable magic).
 - The block table is all big-endian (the opposite of
   SerializedFile internals), starts with a 16-byte hash before
-  `blockCount`, and node offsets are relative to the data-stream
-  start — which itself moves with block-table size. In real
+  `blockCount`, and node offsets are relative to the concatenated decompressed
+  block stream (the data-stream start itself moves with
+  block-table size). In real
   batches the data start lands on 144/160/176/…/816 (aligned) or
   129 (unaligned). Hard-coding it cuts bundles at the wrong
   offset.
@@ -83,7 +85,7 @@ structures, not encryption:
 | Long fake header (29–78 B, 42 distinct offsets measured) | magic far from 0 |
 | 40-byte shell | 32 ASCII hex chars + 8-byte little-endian length, then `UnityFS` |
 | 40/41 off-by-one | declared length includes itself; payload starts at 40 or 41 |
-| gzip shell | `1F 8B 08`, decompresses to UnityFS |
+| gzip shell | `1F 8B 08`, decompresses to UnityFS (toolkit names and refuses it today, `E_GZIP_SHELL`; unwrapping tracked in `docs/ROADMAP.md`) |
 | Byte inversion | whole file XOR `0xFF` |
 | Two-segment splice | stub `fileSize` < actual length, remainder starts with `UnityFS`; parsers load segment 1 and report `objects=0` without error |
 | Half-encrypted header | magic + versions plaintext, then high entropy; `fileSize` astronomical, `flags` random |
@@ -103,7 +105,7 @@ wasted work there.
    hex shows `UnityFS`. Find every magic offset in the first
    4 KB, try each, keep the one passing block-table checks.
 2. Half-encrypted header / block encryption (20–30%) — assert
-   `fileSize == actual size` and `flags & 0x3F <= 3` first; then
+   `fileSize == actual size` and `flags & 0x3F <= 5` first (0-3 standard, 4-5 known extensions); then
    decompress blocks individually to see the failure pattern.
 3. Block-table placement / endianness / alignment misjudgement
    (15–20%) — `blockCount=16777216` is little-endian reading,
@@ -130,8 +132,8 @@ wasted work there.
    `UnityFS\0` offset in the first 4 KB. No GUI yet — its error
    message conflates fake headers with encryption.
 2. Parse the header; assert `fileSize == actual size`,
-   `flags & 0x3F ∈ {0,1,2,3}`, block-table sizes < file size.
-3. Placement from flags (`0x40` head / `0x80` tail, `0x200`
+   `flags & 0x3F ∈ {0,1,2,3,4,5}`, block-table sizes < file size.
+3. Placement from flags (`0x80` tail, otherwise head; `0x40` combined only; `0x200`
    alignment); decompress the block table; assert block count
    sane, block sizes sum to the data-stream length, node ranges
    inside it.

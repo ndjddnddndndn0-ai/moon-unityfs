@@ -9,8 +9,10 @@ size, uncompressed-size field). Produces:
   examples/lzma-info.bundle    LZMA block table, plain data block
   examples/lzma-data.bundle    plain block table, LZMA data block
   examples/lzma-mixed.bundle   LZMA table; LZMA + LZ4 + plain blocks
-  examples/lzma-inherit.bundle LZMA table; zero-flag block that is
-                               really LZMA (inherits header method)
+  examples/lzma-zero-flag.bundle LZMA table; zero-flag block whose
+                               bytes are an LZMA stream (zero bits
+                               mean stored uncompressed, so doctor
+                               reports it failed, never decoded)
 
 The same constructions back the in-code fixtures in lzma_test.mbt
 (the compressed bytes are embedded there as hex). The .bundle
@@ -96,14 +98,14 @@ def build_all():
     lzma_mixed = bundle(0x41, lzma_alone(info_c), len(info_c), stored)
 
     info_d = blocks_info([(len(payload), len(comp_payload), 0)], len(payload))
-    lzma_inherit = bundle(0x41, lzma_alone(info_d), len(info_d),
+    lzma_zero_flag = bundle(0x41, lzma_alone(info_d), len(info_d),
                           [comp_payload])
 
     return {
         "lzma-info.bundle": lzma_info,
         "lzma-data.bundle": lzma_data,
         "lzma-mixed.bundle": lzma_mixed,
-        "lzma-inherit.bundle": lzma_inherit,
+        "lzma-zero-flag.bundle": lzma_zero_flag,
     }
 
 

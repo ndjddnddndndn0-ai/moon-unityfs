@@ -21,20 +21,18 @@ pub fn Block::compression(self : Block) -> Compression {
 }
 
 ///|
-/// Effective compression of a data block: the block's own flag
-/// bits override the header's; zero bits inherit the header
-/// comp_method (which nominally describes the block table, so callers
-/// that can check the bytes also apply the stored-plain evidence
-/// rule — see doctor/probe).
+/// Effective compression of a data block, from the block's own
+/// flag bits only: zero bits mean the block is stored
+/// uncompressed. The header's compression bits describe the
+/// block table, never the data blocks, so they are not inherited
+/// — a zero-flag payload that happens to decode as the header
+/// method must still be returned byte-for-byte. The `header`
+/// parameter is retained for API compatibility and ignored.
 pub fn Block::effective_compression(
   self : Block,
-  header : Header,
+  _header : Header,
 ) -> Compression {
-  if (self.flags & 0x3F) == 0 {
-    header.blocks_info_compression()
-  } else {
-    self.compression()
-  }
+  self.compression()
 }
 
 ///|
@@ -49,7 +47,10 @@ pub fn decompress_payload(
 ) -> Result[Bytes, String] {
   match comp_method {
     None =>
-      if raw.length() < expected_size {
+      if expected_size < 0 || raw.length() != expected_size {
+        // Stored-uncompressed payloads are byte-for-byte: a size
+        // disagreement is damage, never a cue to truncate or pad
+        // silently.
         Err(
           "uncompressed payload holds \{raw.length()} bytes, declares \{expected_size}",
         )
@@ -61,6 +62,7 @@ pub fn decompress_payload(
     Lz4 | Lz4hc => lz4_decompress(raw, expected_size)
     Lzma => lzma_decompress(raw, expected_size)
     Lzham => Err("lzham decompression is not supported")
+    Zstd => Err("zstd decompression is not supported")
     Unknown(n) => Err("unknown compression \{n}")
   }
 }
@@ -193,6 +195,14 @@ pub fn parse_blocks_info(
     let flags = r.read_u32_be("node.flags")
     let path = r.read_cstring("node.path", limit=1024)
     nodes.push({ offset, size, flags, path, })
+  }
+  if r.position() != data.length() {
+    // Exact consumption: trailing bytes mean the table layout was
+    // misread (e.g. a v9 table read as v8 leaves the offset fields
+    // behind and the directory silently empty).
+    raise Implausible(
+      "block table has \{data.length() - r.position()} trailing bytes",
+    )
   }
   { hash, blocks, nodes, }
 }
