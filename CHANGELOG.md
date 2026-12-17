@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Scrubbed engine version ("0.0.0", version stamping disabled)
+  no longer forces flag 0x200 to the old encryption-marker
+  reading: format v8+ dates the writer to the padding era, so
+  the data start aligns as written. Real-corpus bundles of
+  this shape previously read every block early (doctor
+  reported whole-file encryption) and invented trailing
+  bytes; they now diagnose `ok` with healthy blocks. Scrubbed
+  v7 and older keep the conservative no-shift reading.
+  Tests 92 -> 94; the mutation harness gained a scrubbed-v8
+  seed (6,000 cases, 0 failures).
+
 - 50-round judge audit, remaining rounds: extract no longer
   lets an unsafe node poison duplicate detection (`./a.txt`
   before `a.txt` writes the safe node, exit 1) and refuses a

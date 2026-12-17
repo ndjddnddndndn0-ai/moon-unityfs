@@ -96,7 +96,31 @@ def build_webdata():
     return bytes(out)
 
 
-SEEDS = {"v6": build_v6(), "v9": build_v9(), "webdata": build_webdata()}
+
+def build_v8_scrubbed():
+    """Format v8, version string scrubbed to 0.0.0, flag 0x200
+    padding before the data stream (version stamping disabled)."""
+    info = bytearray(16)
+    info += struct.pack(">IIIH", 1, 22, 22, 0)
+    info += struct.pack(">I", 2)
+    info += struct.pack(">qqI", 0, 14, 4) + b"CAB-0123456789abcdef0123456789abcdef\x00"
+    info += struct.pack(">qqI", 14, 8, 0) + b"CAB-0123456789abcdef0123456789abcdef.resS\x00"
+    stream = b"HELLO-CAB-DATARESSDATA"
+    header = b"UnityFS\x00" + struct.pack(">I", 8) + b"5.x.x\x000.0.0\x00"
+    header_end = len(header) + 20
+    table_start = align16(header_end)
+    data_start = align16(table_start + len(info))
+    total = data_start + len(stream)
+    header += struct.pack(">qIII", total, len(info), len(info), 0x240)
+    out = bytearray(header)
+    out += b"\x00" * (table_start - header_end)
+    out += info
+    out += b"\x00" * (data_start - table_start - len(info))
+    out += stream
+    return bytes(out)
+
+
+SEEDS = {"v6": build_v6(), "v9": build_v9(), "v8scrubbed": build_v8_scrubbed(), "webdata": build_webdata()}
 
 # (seed, offset, width) fields worth hammering with extreme values.
 # Offsets follow the layouts built above.
@@ -111,6 +135,9 @@ FIELDS = [
     ("v9", 37, 4),
     ("v9", 41, 4),
     ("v9", 45, 4),
+    ("v8scrubbed", 8, 4),   # format version (padding-rule boundary)
+    ("v8scrubbed", 24, 8),  # declared size
+    ("v8scrubbed", 40, 4),  # flags
 ]
 EXTREMES_4 = [0, 1, 2, 5, 6, 9, 10, 0x3F, 0x40, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF]
 EXTREMES_8 = [0, 1, -1, 2**31 - 1, 2**32 - 1, 2**62, 2**63 - 1, -(2**63)]

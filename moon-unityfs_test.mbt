@@ -519,3 +519,78 @@ test "format v9 negative block offset is damaged" {
   assert_eq(report.verdict, "damaged")
   assert_true(report.has_errors())
 }
+
+///|
+/// Build a bundle whose engine version string is scrubbed to
+/// "0.0.0" (version stamping disabled) with flag 0x200 set.
+/// With `pad_data`, 16-byte padding sits between the block table
+/// and the data stream, as padding-era writers emit; without it
+/// the data follows the table directly, as the older
+/// encryption-marker reading expects.
+fn build_bundle_scrubbed_version(
+  format_version~ : Int32,
+  pad_data~ : Bool,
+) -> Bytes {
+  let info = build_blocks_info()
+  let data_stream : Bytes = b"HELLO-CAB-DATARESSDATA"
+  let header : Array[Byte] = []
+  w_cstring(header, "UnityFS")
+  w_u32(header, format_version)
+  w_cstring(header, "5.x.x")
+  w_cstring(header, "0.0.0")
+  let header_end = header.length() + 8 + 4 + 4 + 4
+  let table_start = (header_end + 15) / 16 * 16
+  let table_end = table_start + info.length()
+  let data_start = if pad_data { (table_end + 15) / 16 * 16 } else { table_end }
+  let total = data_start + data_stream.length()
+  w_i64(header, total.to_int64())
+  w_u32(header, info.length())
+  w_u32(header, info.length())
+  w_u32(header, 0x240) // combined info + flag 0x200
+  for _ in header_end..<table_start {
+    header.push(0)
+  }
+  w_bytes(header, info)
+  for _ in table_end..<data_start {
+    header.push(0)
+  }
+  w_bytes(header, data_stream)
+  Bytes::from_array(header)
+}
+
+///|
+test "scrubbed version format v8 reads flag 0x200 as padding" {
+  // Real-corpus shape: version stamping off, format v8, padding
+  // before the data stream. Reading 0x200 as the old encryption
+  // marker shifts every block read early and invents trailing
+  // bytes; the format version dates the writer instead.
+  let bundle = build_bundle_scrubbed_version(format_version=8, pad_data=true)
+  let report = @moon-unityfs.diagnose(bundle)
+  assert_eq(report.verdict, "ok")
+  let checked = @moon-unityfs.doctor(bundle)
+  assert_eq(checked.ok_count, 1)
+  assert_eq(checked.failed_count, 0)
+  match @moon-unityfs.extract_nodes(bundle) {
+    Ok(nodes) => {
+      assert_eq(nodes[0].data, b"HELLO-CAB-DATA")
+      assert_eq(nodes[1].data, b"RESSDATA")
+    }
+    Err(_) => assert_true(false)
+  }
+}
+
+///|
+test "scrubbed version format v7 keeps no-shift reading" {
+  // Before format v8 a scrubbed version cannot rule out the old
+  // encryption-marker meaning, so the data start stays put.
+  let bundle = build_bundle_scrubbed_version(format_version=7, pad_data=false)
+  let report = @moon-unityfs.diagnose(bundle)
+  assert_eq(report.verdict, "ok")
+  let checked = @moon-unityfs.doctor(bundle)
+  assert_eq(checked.ok_count, 1)
+  assert_eq(checked.failed_count, 0)
+  match @moon-unityfs.extract_nodes(bundle) {
+    Ok(nodes) => assert_eq(nodes[0].data, b"HELLO-CAB-DATA")
+    Err(_) => assert_true(false)
+  }
+}

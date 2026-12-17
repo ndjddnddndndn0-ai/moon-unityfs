@@ -270,7 +270,7 @@ fn diagnose_selected(data : Bytes, sel : Selection) -> Report {
         add(
           Info,
           "PADDING_OR_ENCRYPTION_FLAG",
-          "flag 0x200 is set: padding before block data on engines from 2020.3.34/2021.3.2/2022.1.1, an encryption marker on older ones; this header's engine version \{h.unity_version} is read as \{if padding_flag_applies(h) { "padding" } else { "encryption marker (no shift)" }}",
+          "flag 0x200 is set: padding before block data on engines from 2020.3.34/2021.3.2/2022.1.1, an encryption marker on older ones; this header (engine version \{h.unity_version}, format v\{h.format_version}) is read as \{if padding_flag_applies(h) { "padding" } else { "encryption marker (no shift)" }}",
         )
       }
       let known_header_bits : UInt32 = 0x3FU |

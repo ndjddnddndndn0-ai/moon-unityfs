@@ -110,15 +110,19 @@ fn align16_from(base : Int32, n : Int32) -> Int32 {
 /// write it as BlockInfoNeedPaddingAtStart; older engines used
 /// the bit as an encryption marker and wrote no padding, so
 /// shifting the data start for them would misread every block.
-/// Unparseable (scrubbed) versions are treated as old: no shift,
-/// and diagnose reports the ambiguity.
+/// A scrubbed version string ("0.0.0", written when version
+/// stamping is disabled) cannot date the writer, but the format
+/// version can: format v8 first shipped with the padding-era
+/// engines, so v8+ reads as padding even with no version string.
+/// Scrubbed v7 and older keep the conservative no-shift reading,
+/// and diagnose reports the ambiguity either way.
 fn padding_flag_applies(h : Header) -> Bool {
   if (h.flags & FLAG_BLOCK_INFO_PADDING) == 0U {
     return false
   }
   let (major, minor, patch) = parse_engine_version(h.unity_version)
   if major == 0 {
-    return false
+    return h.format_version >= 8
   }
   if major != 2020 && major != 2021 && major != 2022 {
     return major > 2022

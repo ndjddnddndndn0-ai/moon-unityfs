@@ -258,7 +258,7 @@ findings shape the tool:
 ## Development
 
 ```sh
-moon test                      # 92 tests, all fixtures synthetic
+moon test                      # 94 tests, all fixtures synthetic
 python3 tools/cli_checks.py    # CLI args/exit codes/scan/extract safety
 python3 tools/make_fixtures.py # regenerate examples/*.bundle
 python3 tools/make_lzma_fixtures.py # regenerate LZMA examples
