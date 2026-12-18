@@ -37,10 +37,20 @@ jobs:
           moon fmt
           git diff --exit-code
 
-      - name: moon test
+      # The CLI (cmd/main) is native-only: it uses @fs write APIs that
+      # moonbitlang/x/fs does not expose on wasm/js, so `moon test
+      # --target all` cannot build it. Test every package on native,
+      # and the library package (root) on wasm / wasm-gc / js.
+      - name: moon test (native, all packages)
         run: |
-          moon test --target all
+          moon test --target native
 
-      - name: moon test --release
+      - name: moon test (library, wasm / wasm-gc / js)
         run: |
-          moon test --target all --release
+          moon test --target wasm .
+          moon test --target wasm-gc .
+          moon test --target js .
+
+      - name: moon test --release (native)
+        run: |
+          moon test --target native --release
