@@ -271,10 +271,22 @@ game assets are needed or included. A mutation harness
 truncation, field extremes, fake-header prefixes, block-table
 flips) asserts no panics, no timeouts, legal verdicts and stable
 error codes. Against a local corpus of official test bundles
-(50 UnityFS files, counted only, never redistributed): 48 `ok`,
-2 `ok-with-warnings` (one zstd-extension block reported
-unsupported, trailing tail padding), 0 `damaged`; a second
+(50 UnityFS files, counted only, never redistributed): 49 `ok`,
+1 `ok-with-warnings` (one zstd-extension block reported
+unsupported), 0 `damaged`; a second
 2-file sample set is 2/2 `ok`.
+
+## MoonBit ecosystem
+
+moon-unityfs is written entirely in MoonBit and depends only on
+the standard library — no FFI, no third-party packages — so it
+builds anywhere the MoonBit toolchain runs (`moon build`,
+`moon test`, `moon check --deny-warn`, all targets). The
+library API (`inspect`, `probe`, `doctor`, `extract`, `repair`)
+is plain MoonBit values in and out, ready to embed in other
+MoonBit tools; the CLI in `cmd/main` is a thin shell over it.
+CI runs the full test suite on Linux, macOS and Windows via
+GitHub Actions (`.github/workflows/stable_check.yml`).
 
 ## License
 
